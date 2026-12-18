@@ -6,10 +6,13 @@ import { defaultId, defaultRules, InvalidLiteralTrigger, type SnippetPatch } fro
 import { parseSnippetSource, parseSnippetVariables, SnippetSourceError, type BundledSource } from './snippet-source.ts'
 import { createSnippetExpander } from './snippets.ts'
 import { defaultPreferences, patchPreferences, type Preferences } from './preferences.ts'
-import type { RuntimeSnippets, SaveSettingsResult, SaveSnippet, SaveSnippetResult, SettingsSaveFailure, SettingsSnippet, SettingsSnippets, SourceKind } from './snippet-protocol.ts'
+import { diffSnippetDocument, parseSnippetDocument, serializeSnippetDocument } from './snippet-document.ts'
+import type { DocumentBase, SaveDocumentResult, ValidateDocumentResult, RuntimeSnippets, SaveSettingsResult, SaveSnippet, SaveSnippetResult, SettingsSaveFailure, SettingsSnippet, SettingsSnippets, SourceKind } from './snippet-protocol.ts'
 
-type Entry = SnippetPatch & { source: string; rule: NonNullable<SnippetPatch['rule']> }
-type PersistedEntry = Pick<Entry, 'id' | 'enabled' | 'source'>
+type ActiveEntry = SnippetPatch & { deleted?: false } & { source: string; rule: NonNullable<SnippetPatch['rule']> }
+type Tombstone = { id: string; deleted: true }
+type Entry = ActiveEntry | (Tombstone & { enabled: false; source?: never; rule?: never })
+type PersistedEntry = Pick<ActiveEntry, 'id' | 'enabled' | 'source'> & { deleted?: false } | Tombstone
 export type LinkedFile = { uri: string; source: string }
 export type LinkedFiles = Partial<Record<SourceKind, LinkedFile>>
 export type LinkedRead = LinkedFile | { detail: string }
@@ -35,8 +38,8 @@ async function readLinkedBefore(read: () => Promise<LinkedRead>, deadline: numbe
 function persistedEntry(value: unknown): value is PersistedEntry {
   return typeof value === 'object' && value !== null
     && 'id' in value && typeof value.id === 'string'
-    && 'source' in value && typeof value.source === 'string'
-    && 'enabled' in value && typeof value.enabled === 'boolean'
+    && ('deleted' in value && value.deleted === true || (!('deleted' in value) && 'source' in value && typeof value.source === 'string'
+    && 'enabled' in value && typeof value.enabled === 'boolean'))
 }
 
 function linkedFiles(value: unknown): value is LinkedFiles {
@@ -45,7 +48,7 @@ function linkedFiles(value: unknown): value is LinkedFiles {
       && typeof item?.uri === 'string' && typeof item.source === 'string')
 }
 
-function triggerLabel(trigger: Entry['rule']['trigger'] | RegExp): string {
+function triggerLabel(trigger: ActiveEntry['rule']['trigger'] | RegExp): string {
   if (typeof trigger === 'string' || trigger instanceof RegExp) return trigger.toString()
   return '/' + trigger.pattern + '/' + trigger.flags
 }
@@ -65,7 +68,8 @@ export function createSnippetStore(
   let preferences = { ...defaultPreferences }
   let linked: LinkedFiles = {}
   let runtime = materialize(entries, preferences, linked)
-  let loaded = false
+  let storeVersion = 0
+  let generation = 0
   let persisted: string | undefined
   let pending: Promise<unknown> = Promise.resolve()
   const waiters = new Set<(state: RuntimeSnippets | null | 'released') => void>()
@@ -75,7 +79,8 @@ export function createSnippetStore(
       ...parseSnippetVariables(prefs.variables),
       ...parseSnippetVariables(files.variables?.source ?? ''),
     }
-    const patches = next.map(({ id, enabled, rule }) => ({ id, enabled, rule }))
+    const patches: SnippetPatch[] = next.map(entry => entry.deleted ? { ...entry }
+      : { id: entry.id, enabled: entry.enabled, rule: entry.rule })
     if (files.rules) {
       for (const [index, parsed] of parseSnippetSource(files.rules.source, { allowEmpty: true, variables }).entries()) {
         patches.push({ id: 'user:linked:' + index, enabled: true, rule: parsed.rule })
@@ -85,12 +90,13 @@ export function createSnippetStore(
     return { revision, patches, preferences: prefs, variables }
   }
 
-  function publish(text: string | undefined, next: Entry[], prefs: Preferences, files: LinkedFiles, state: RuntimeSnippets) {
+  function publish(text: string | undefined, next: Entry[], prefs: Preferences, files: LinkedFiles, state: RuntimeSnippets, token = 0) {
     const pathsChanged = linked.rules?.uri !== files.rules?.uri || linked.variables?.uri !== files.variables?.uri
     entries = next
     preferences = prefs
     linked = files
     persisted = text
+    storeVersion = token
     runtime = { ...state, revision: ++revision }
     for (const waiter of waiters) waiter(runtime)
     if (pathsChanged) onLinksChanged?.(linked)
@@ -108,26 +114,34 @@ export function createSnippetStore(
         publish(undefined, [], defaultPreferences, {}, materialize([], defaultPreferences, {}))
       } else {
         const data = JSON.parse(text)
-        if (data?.version !== 1 || !Array.isArray(data.entries) || !data.entries.every(persistedEntry)) {
+        if (data?.version > 2) throw new Error('Unsupported snippet store version: ' + data.version)
+        const token = data?.version === 1 ? 0 : data?.storeVersion
+        if (![1, 2].includes(data?.version) || !Number.isSafeInteger(token) || token < 0 || !Array.isArray(data.entries) || !data.entries.every(persistedEntry)) {
           throw new Error('Invalid persisted snippet data')
         }
         const saved = patchPreferences(defaultPreferences, data.preferences ?? {})
         if (!saved || (data.linked !== undefined && !linkedFiles(data.linked))) throw new Error('Invalid saved Latex Suite settings')
         const files: LinkedFiles = data.linked ?? {}
-        const next = (data.entries as PersistedEntry[]).map(entry => {
+        const seen = new Set<string>()
+        const next = (data.entries as PersistedEntry[]).map((entry): Entry => {
+          if (seen.has(entry.id) || entry.id.startsWith('user:linked:')) throw new Error('Invalid persisted snippet identity')
+          seen.add(entry.id)
           const original = originals.get(entry.id)
+          if (entry.deleted) {
+            if (!original || data.version !== 2) throw new Error('Invalid tombstone')
+            return { id: entry.id, deleted: true, enabled: false }
+          }
           if (!original && !entry.id.startsWith('user:')) throw new Error('Invalid persisted snippet identity')
           return { ...entry, rule: parseSnippetSource(entry.source, { preserve: original, single: true })[0].rule }
         })
-        publish(text, next, saved, files, materialize(next, saved, files))
+        publish(text, next, saved, files, materialize(next, saved, files), token)
       }
     }
-    loaded = true
   }
 
   function settingsState(): SettingsSnippets {
     const changes = new Map(entries.map(entry => [entry.id, entry]))
-    const rows: SettingsSnippet[] = sources.map((original, index) => {
+    const all: SettingsSnippet[] = sources.map((original, index) => {
       const id = defaultId(index)
       const entry = changes.get(id)
       const rule = entry?.rule ?? defaultRules[index]
@@ -137,8 +151,10 @@ export function createSnippetStore(
         source: entry?.source ?? original.source, original: original.source,
       }
     })
+    const rows = all.filter(row => !changes.get(row.id)?.deleted)
+    const removed = all.filter(row => changes.get(row.id)?.deleted)
     for (const entry of entries) {
-      if (!entry.id.startsWith('user:')) continue
+      if (entry.deleted || !entry.id.startsWith('user:')) continue
       rows.push({
         id: entry.id, trigger: triggerLabel(entry.rule.trigger), options: entry.rule.options,
         description: entry.rule.description ?? '', enabled: entry.enabled,
@@ -148,7 +164,7 @@ export function createSnippetStore(
     const files: SettingsSnippets['linked'] = {}
     if (linked.rules) files.rules = linked.rules.uri
     if (linked.variables) files.variables = linked.variables.uri
-    return { revision, rows, preferences, linked: files }
+    return { revision, storeVersion, rows, removed, source: serializeSnippetDocument({ rows }), preferences, linked: files }
   }
 
   function enqueue<T>(work: () => Promise<T>): Promise<T> {
@@ -157,7 +173,7 @@ export function createSnippetStore(
     return next
   }
 
-  function serialize<T extends SaveSettingsResult>(work: () => Promise<T>): Promise<T | SettingsSaveFailure> {
+  function serialize<T>(work: () => Promise<T>): Promise<T | SettingsSaveFailure> {
     return enqueue(async () => {
       try {
         // Read, validate and write under a profile-wide lock, not a per-window queue.
@@ -181,7 +197,8 @@ export function createSnippetStore(
           await rmdir(lock)
         }
       } catch (error) {
-        if (!(error instanceof Error) || typeof (error as NodeJS.ErrnoException).code !== 'string') throw error
+        if (error instanceof SnippetSourceError) return { ok: false, issue: error.issue }
+        if (!(error instanceof Error)) throw error
         return { ok: false, issue: { code: 'storage', detail: error.message } }
       }
     })
@@ -198,14 +215,14 @@ export function createSnippetStore(
       throw error
     }
     const data = {
-      version: 1, preferences: prefs, linked: files,
-      entries: next.map(({ id, source, enabled }) => ({ id, source, enabled })),
+      version: 2, storeVersion: storeVersion + 1, preferences: prefs, linked: files,
+      entries: next.map(({ id, source, enabled, deleted }) => deleted ? { id, deleted } : { id, source, enabled }),
     }
     const text = JSON.stringify(data, null, 2) + '\n'
     if (Buffer.byteLength(text) > MAX_SNAPSHOT_BYTES) return { ok: false, issue: { code: 'storage', detail: '8 MiB' } }
     await writeFile(staged, text)
     await rename(staged, filename)
-    publish(text, next, prefs, files, state)
+    publish(text, next, prefs, files, state, data.storeVersion)
     return { ok: true, state: settingsState() }
   }
 
@@ -226,7 +243,7 @@ export function createSnippetStore(
     if (draft.source === undefined && draft.enabled === undefined) return invalid
     const original = id === null ? undefined : originals.get(id)
     const previous = entries.find(entry => entry.id === id)
-    if (id !== null && !original && !previous) return invalid
+    if (previous?.deleted || (id !== null && !original && !previous)) return invalid
     const source = draft.source ?? previous?.source ?? original?.source
     const enabled = draft.enabled ?? previous?.enabled ?? (original ? true : undefined)
     if (source === undefined || enabled === undefined) return invalid
@@ -247,23 +264,28 @@ export function createSnippetStore(
 
   async function manage(payload: unknown): Promise<SaveSettingsResult> {
     if (!payload || typeof payload !== 'object' || !('action' in payload)
-      || (payload.action !== 'enable' && payload.action !== 'disable' && payload.action !== 'delete')
+      || (payload.action !== 'enable' && payload.action !== 'disable' && payload.action !== 'delete' && payload.action !== 'restore')
       || !('ids' in payload) || !Array.isArray(payload.ids) || !payload.ids.length
       || payload.ids.some(id => typeof id !== 'string')) return invalid
     const { action } = payload
     const ids = new Set<string>(payload.ids)
-    // Default snippets may be disabled, but they must remain available to restore.
-    if ([...ids].some(id => !id.startsWith('user:') && (action === 'delete' || !originals.has(id)))) return invalid
+    if ([...ids].some(id => !originals.has(id) && (action === 'restore' || !id.startsWith('user:') || id.startsWith('user:linked:')))) return invalid
 
     const next = new Map(entries.map(entry => [entry.id, entry]))
     let changed = false
     for (const id of ids) {
-      if (action === 'delete') {
+      const previous = next.get(id)
+      const original = originals.get(id)
+      if (action === 'restore' || (action === 'delete' && !original)) {
         if (next.delete(id)) changed = true
         continue
       }
-      const previous = next.get(id)
-      const original = originals.get(id)
+      if (previous?.deleted) continue
+      if (action === 'delete') {
+        next.set(id, { id, deleted: true, enabled: false })
+        changed = true
+        continue
+      }
       if (!previous && !original) continue // A peer may already have removed a custom rule.
       const enabled = action === 'enable'
       if ((previous?.enabled ?? true) === enabled) continue
@@ -277,7 +299,53 @@ export function createSnippetStore(
     return changed ? commit([...next.values()], preferences, linked) : { ok: true, state: settingsState() }
   }
 
+  function validateDocument(payload: unknown): ValidateDocumentResult {
+    if (!payload || typeof payload !== 'object' || !('source' in payload) || typeof payload.source !== 'string') return invalid
+    try {
+      const document = parseSnippetDocument(payload.source, originals, runtime.variables)
+      return { ok: true, document, diff: diffSnippetDocument(settingsState(), document) }
+    } catch (error) {
+      if (error instanceof SnippetSourceError) return { ok: false, issue: error.issue }
+      throw error
+    }
+  }
+
+  function current(payload: unknown): payload is DocumentBase {
+    return !!payload && typeof payload === 'object' && 'baseRevision' in payload && 'baseToken' in payload
+      && payload.baseRevision === revision && payload.baseToken === storeVersion
+  }
+
+  async function writeDocument(payload: unknown, restore: boolean): Promise<SaveDocumentResult> {
+    if (!current(payload)) return { ok: false, issue: { code: 'conflict' } }
+    const before = settingsState()
+    if (restore) {
+      if (!('scope' in payload) || (payload.scope !== 'factory' && payload.scope !== 'builtins')) return invalid
+      const saved = payload.scope === 'factory' ? await commit([], defaultPreferences, {})
+        : await commit(entries.filter(entry => entry.id.startsWith('user:')), preferences, linked)
+      return saved.ok ? { ...saved, diff: diffSnippetDocument(before, saved.state) } : saved
+    }
+    const checked = validateDocument(payload)
+    if (!checked.ok) return checked
+    const next = new Map<string, Entry>()
+    const present = new Set(checked.document.rows.map(row => row.id))
+    for (const id of originals.keys()) {
+      if (!present.has(id)) next.set(id, { id, deleted: true, enabled: false })
+    }
+    for (const row of checked.document.rows) {
+      const id = row.id ?? 'user:' + randomUUID()
+      const original = originals.get(id)
+      if (row.enabled && row.source === original?.source) continue
+      const [parsed] = parseSnippetSource(row.source, { preserve: original, single: true })
+      putEntry(next, { ...parsed, id, enabled: row.enabled })
+    }
+    const saved = await commit([...next.values()], preferences, linked)
+    return saved.ok ? { ...saved, diff: checked.diff } : saved
+  }
+
   return {
+    validateDocument: (payload: unknown) => enqueue(async () => { await load(); return validateDocument(payload) }),
+    saveDocument: (payload: unknown) => serialize(() => writeDocument(payload, false)),
+    restore: (payload: unknown) => serialize(() => writeDocument(payload, true)),
     settings: () => enqueue(async () => { await load(); return settingsState() }),
     files: () => enqueue(async () => { await load(); return { ...linked } }),
     save: (payload: unknown) => serialize(() => save(payload)),
@@ -314,7 +382,9 @@ export function createSnippetStore(
       })
     },
     async watch(value: unknown): Promise<RuntimeSnippets | null | 'released'> {
-      if (!loaded) await enqueue(async () => { if (!loaded) await load() })
+      const started = generation
+      await enqueue(load)
+      if (generation !== started) return 'released'
       if (value !== revision) return runtime
       return new Promise(resolve => {
         const listener = (state: RuntimeSnippets | null | 'released') => {
@@ -327,6 +397,7 @@ export function createSnippetStore(
       })
     },
     releaseWatchers() {
+      generation++
       for (const listener of waiters) listener('released')
     },
   }

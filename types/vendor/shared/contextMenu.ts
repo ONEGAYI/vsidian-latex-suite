@@ -1,4 +1,4 @@
-// vendored from ONEGAYI/vsidian@29880ba926a2f3b3e65319f67bd8ff5c16434630 — src/shared/contextMenu.ts
+// vendored from ONEGAYI/vsidian@f588c4f9af089d8c4bbc92a27720903dc4c4cdb9 — src/shared/contextMenu.ts
 // 类型快照：由 scripts/vendorSdkTypes.mjs 自动生成——仅保留类型声明与被
 // 类型引用的常量，值级导出（校验函数、运行时数据）已剥离。不要手改；
 // re-vendor：npm run vendor:sdk（升级锚定提交改脚本 DEFAULT_COMMIT 后重跑）。
@@ -29,6 +29,10 @@ export interface MenuContextSnapshot {
   link?: LinkMenuHit
   /** 图形块命中负载（#436；仅 zone='graphic'） */
   graphic?: GraphicMenuHit
+  /** callout 命中负载（#656/T05；仅 zone='normal'） */
+  callout?: CalloutMenuHit
+  footnote?: boolean
+  canInsertFootnote?: boolean
 }
 
 /** 右键命中区域（安全降级矩阵的行维度；null = 不接管） */
@@ -116,6 +120,21 @@ export interface GraphicMenuHit {
    *  enable gate 按成功放行，执行路径重渲染自会兜底）。弹窗/导出三项的
    *  渲染成功 gate（能力 ≠ 渲染成功，#436 落档口径的执行侧补充） */
   rendered?: boolean
+}
+
+/** 命中 callout 的结构化负载（#656/T05：类型菜单 when/checked/enable 的
+ *  谓词数据面与执行期定位输入——TableMenuHit 先例）。仅 zone='normal'
+ *  采集（结构敏感区沿安全矩阵不开放）；执行侧经 pos 重新解析最内层目标
+ *  （文档版本判等后 innermostCalloutAt——锚点过期重验沿既有模式） */
+export interface CalloutMenuHit {
+  /** 命中处文档偏移（执行期结构定位入口输入） */
+  pos: number
+  /** 命中位置所属最内层 callout 的当前类型（规范化小写原样标识——别名
+   *  不归并，勾选判定由谓词按语法归类消费）；普通正文命中 = null */
+  currentType: string | null
+  /** 命中行是否 callout 标题行（Live 标题右键「Callout 类型」子菜单的
+   *  when 输入） */
+  hitTitleLine: boolean
 }
 
 /** 链接命中族类（与 Ctrl+单击 activate 判定族同源：双链 → 树驱动链接

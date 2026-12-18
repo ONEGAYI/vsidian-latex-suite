@@ -22,7 +22,7 @@ export type BundledSource = { source: string; replacementCode: string | null }
 export type ParsedSnippet = { source: string; rule: SnippetData }
 const syntax: Options = { ecmaVersion: 2022, sourceType: 'module', locations: true }
 
-function readExpressions(source: string): Expression {
+export function readExpressions(source: string): Expression {
   try {
     const first = tokenizer(source, syntax).getToken()
     if (first.type.label === 'eof') throw new SnippetSourceError('empty')
@@ -52,7 +52,7 @@ function readExpressions(source: string): Expression {
   }
 }
 
-function fieldsOf(node: Expression): Map<string, Expression> {
+export function fieldsOf(node: Expression, allowed = ['trigger', 'replacement', 'options', 'priority', 'description', 'excludedMacros', 'flags']): Map<string, Expression> {
   if (node.type !== 'ObjectExpression') throw new SnippetSourceError('format', node)
   const fields = new Map<string, Expression>()
   for (const prop of node.properties) {
@@ -62,7 +62,7 @@ function fieldsOf(node: Expression): Map<string, Expression> {
     const key = prop.key.type === 'Identifier' ? prop.key.name
       : prop.key.type === 'Literal' ? prop.key.value : undefined
     if (typeof key !== 'string' || fields.has(key)
-      || !['trigger', 'replacement', 'options', 'priority', 'description', 'excludedMacros', 'flags'].includes(key)) {
+      || !allowed.includes(key)) {
       throw new SnippetSourceError('field', prop, typeof key === 'string' ? key : undefined)
     }
     fields.set(key, prop.value)

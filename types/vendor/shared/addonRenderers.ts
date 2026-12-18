@@ -1,7 +1,10 @@
-// vendored from ONEGAYI/vsidian@29880ba926a2f3b3e65319f67bd8ff5c16434630 — src/shared/addonRenderers.ts
+// vendored from ONEGAYI/vsidian@f588c4f9af089d8c4bbc92a27720903dc4c4cdb9 — src/shared/addonRenderers.ts
 // 类型快照：由 scripts/vendorSdkTypes.mjs 自动生成——仅保留类型声明与被
 // 类型引用的常量，值级导出（校验函数、运行时数据）已剥离。不要手改；
 // re-vendor：npm run vendor:sdk（升级锚定提交改脚本 DEFAULT_COMMIT 后重跑）。
+
+import type { AddonRendererSource, AddonRendererReferences } from './rendererReferences'
+import type { AddonRendererExecution } from './rendererExecution'
 
 /** 渲染提供者支持的模式（T06 统一视图口径） */
 export type AddonRendererMode = 'live' | 'reading'
@@ -15,8 +18,12 @@ export interface AddonRendererProviderInfo {
   rendererId: string
   /** 用户可读名称（必填——对齐行为注册「名称必填」约定） */
   label: string
-  /** 支持语言（trim 后 info 全等、大小写敏感——与 RENDERED_FENCE_LABELS 同口径） */
+  /** 支持语言（默认 trim 后 info 全等、大小写敏感） */
   languages: readonly string[]
+  /** 同一提供者的额外语言标记；与 languages 合计最多 32 项。 */
+  aliases?: readonly string[]
+  /** 仅此提供者对语言和别名按 trim().toLowerCase() 全等匹配。 */
+  caseInsensitive?: boolean
   /** 支持模式（非空子集；未支持的模式不调用其入口） */
   modes: readonly AddonRendererMode[]
   /** 图形导出能力（弹窗/导出链路的降级依据） */
@@ -32,6 +39,10 @@ export interface AddonRendererCandidate extends AddonRendererProviderInfo {
 
 /** 渲染挂载上下文（mount/refresh/release 回调入参；页面端执行） */
 export interface AddonRendererMountContext {
+  /** 仅在真实来源可绑定时提供；释放后失效。 */
+  readonly source?: AddonRendererSource
+  /** 选择 usesSource 的 Live 挂载/刷新：在本容器的真实手势中定位到围栏正文第 line 行（从 1 开始）。 */
+  revealLine?(line: number, event: Event): boolean
   language: string
   /** 目标视图模式（组件未支持的模式不会收到调用） */
   mode: AddonRendererMode
@@ -44,6 +55,8 @@ export interface AddonRendererMountContext {
  * 才对挂载生效（顺序由宿主决定，不靠脚本装载竞速）。
  */
 export interface AddonRendererRegistration extends AddonRendererProviderInfo {
+  /** 选择接收来源句柄。旧提供者的挂载上下文与取图参数保持原样。 */
+  usesSource?: true
   /** 容器内挂载（同步入口；异步装载由组件自行管理，结果只进本容器——
    *  平台保证容器不跨生效代次复用，旧代次容器退场即与组件代码无关） */
   mount(container: HTMLElement, code: string, ctx: AddonRendererMountContext): void
@@ -52,13 +65,24 @@ export interface AddonRendererRegistration extends AddonRendererProviderInfo {
   /** 释放（接管切换、容器退场、停用或故障；重复释放无害） */
   release?(container: HTMLElement, ctx: AddonRendererMountContext): void
   /** 取导出 SVG 字符串（exportFormats 含 'svg' 时必须提供；弹窗与导出共用） */
-  exportSvg?(code: string, language: string): Promise<string>
+  exportSvg?(code: string, language: string, context?: AddonRendererMountContext): Promise<string>
+}
+
+/** 一个提供者只有一个注册句柄；更新不替换提供者、回调或发现批次。 */
+export interface AddonRendererHandle {
+  /** 全量替换别名（[] 清空）。本页声明非法或句柄失效时返回 false，保留原声明。 */
+  updateAliases?(aliases: readonly string[]): boolean
+  dispose(): void
 }
 
 /** SDK renderers 面（仅编辑器页提供）：登记提供者，返回释放句柄 */
 export interface AddonRenderersFacet {
+  /** 以平台提供的围栏来源查询、读取或主动请求外部文件。 */
+  readonly references?: AddonRendererReferences
+  /** 按当前来源申请或使用已登记程序的执行权。 */
+  readonly execution?: AddonRendererExecution
   /** 声明非法或代次已终结时拒绝（no-op 句柄；不构成组件故障） */
-  register(spec: AddonRendererRegistration): { dispose(): void }
+  register(spec: AddonRendererRegistration): AddonRendererHandle
 }
 
 /** 发现批次与用户首选的持久化形状（v1 冻结 fail-safe） */
@@ -88,8 +112,10 @@ export interface AddonRenderersTablePayload {
   version: number
   /** 本会话已知候选（含不可用——webview 侧标签/观测用） */
   providers: readonly AddonRendererCandidate[]
-  /** 逐语言生效提供者（只含被候选声明过的语言；未列语言默认内置注册表） */
+  /** 按实际拼写选出的提供者（含声明、内置、主题和有首选的拼写）。 */
   languages: readonly AddonRendererLanguageSelection[]
+  /** 未逐字列出的拼写只在选择加入的提供者间竞争。不能把精确命中的所有者直接用于其他拼写。 */
+  foldedLanguages?: readonly AddonRendererLanguageSelection[]
 }
 
 /**

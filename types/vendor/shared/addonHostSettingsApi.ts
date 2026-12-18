@@ -1,11 +1,11 @@
-// vendored from ONEGAYI/vsidian@29880ba926a2f3b3e65319f67bd8ff5c16434630 — src/shared/addonHostSettingsApi.ts
+// vendored from ONEGAYI/vsidian@f588c4f9af089d8c4bbc92a27720903dc4c4cdb9 — src/shared/addonHostSettingsApi.ts
 // 类型快照：由 scripts/vendorSdkTypes.mjs 自动生成——仅保留类型声明与被
 // 类型引用的常量，值级导出（校验函数、运行时数据）已剥离。不要手改；
 // re-vendor：npm run vendor:sdk（升级锚定提交改脚本 DEFAULT_COMMIT 后重跑）。
 
 import { READING_BREAKS_KEY } from './settings'
 
-/** 读取面（experimental.hostSettings 的内容；仅编辑器页提供）。get 同步
+/** 读取面（sdk.hostSettings 的内容；仅编辑器页提供）。get 同步
  *  返回——keymap/输入行为等热路径可直接消费 */
 export interface AddonHostSettingsFacet {
   /** 读白名单宿主设置的当前生效值（类型收窄为白名单键；JS 组件传入

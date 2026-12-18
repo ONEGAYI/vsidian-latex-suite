@@ -18,15 +18,15 @@ await writeFile(path.join(workspaceDir, '.vscode', 'settings.json'), '{"workbenc
 const reportPath = path.join(session, 'host.log')
 const result = await runTestHost({
   executable: path.resolve(codeExe),
-  args: buildTestHostArgs({
+  args: ['--remote-debugging-address=127.0.0.1', '--remote-debugging-port=0', ...buildTestHostArgs({
     workspaceDir,
     extensionPath: path.resolve(vsidianExtension),
     extraExtensionPaths: [path.resolve(addonExtension ?? root)],
     extensionsDir: path.join(session, 'extensions'),
     userDataDir: path.join(session, 'user'),
     testsPath: path.join(root, 'test/host.cjs'),
-  }),
-  env: { ...process.env, VSIDIAN_TEST_HOOKS: '1' },
+  })],
+  env: { ...process.env, LS_HOST_SESSION: session, VSIDIAN_TEST_HOOKS: '1' },
   timeoutMs: 90_000,
   reportPath,
 })

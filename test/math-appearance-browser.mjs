@@ -16,7 +16,27 @@ const bundle = await build({
       const prefs = { ...defaultPreferences, conceal: true, previewCursor: '›' }
       const zone = (view, position) => position > 0 && position < view.state.doc.length
         ? {from: 1, to: view.state.doc.length - 1, end: view.state.doc.length, mode: 'inline'} : null
-      const feature = mathAppearance({state,view}, zone, () => prefs)
+      import { createCoordinator } from './src/completion/coordinator.ts'
+      import { previewMount } from './src/completion/preview.ts'
+      const owner = createCoordinator(() => redraw())
+      const feature = mathAppearance({state,view}, zone, () => prefs, owner.active)
+      let panel
+      const sessions = new WeakMap()
+      globalThis.closePanel = () => panel.abort()
+      globalThis.openPanel = (formula,browser=false) => {
+        panel?.abort()
+        panel = new AbortController()
+        const {signal} = panel
+        const host = document.createElement('aside')
+        const root = document.createElement('div')
+        host.attachShadow({mode:'open'}).append(root)
+        document.body.append(host)
+        signal.addEventListener('abort', () => host.remove())
+        owner.claim(editor, signal)
+        sessions.set(signal, {detail:()=>({formula,example:'\\alpha',display:false,template:'\\alpha',shortcuts:['@a']})})
+        const draw = previewMount(sessions,browser,true)(root,signal)
+        draw({items:[{id:'test',label:'test'}],activeId:'test'})
+      }
       globalThis.editor = new view.EditorView({
         doc: '$\\alpha+(x)$', extensions: feature.extension, parent: document.querySelector('main'),
       })
@@ -59,6 +79,37 @@ try {
   assert.equal(await page.evaluate(() => editor.state.doc.toString()), '$\\alpha+(x)$')
   await mkdir(local('../out/test'), { recursive: true })
   await page.screenshot({ path: local('../out/test/math-appearance.png') })
+  const combined = page.locator('aside math')
+  await page.evaluate(() => {
+    window.overlap = false
+    const sample = () => {
+      if (document.querySelector('aside') && document.querySelector('.ls-math-preview')) window.overlap = true
+      window.monitor = requestAnimationFrame(sample)
+    }
+    window.monitor = requestAnimationFrame(sample)
+    openPanel('x+\\alpha')
+  })
+  await combined.waitFor({ timeout: 2000 })
+  assert.equal(await popup.count(), 0)
+  assert.equal(await combined.locator('annotation').textContent(), 'x+\\alpha')
+  await page.evaluate(() => openPanel('\\bad{'))
+  await combined.waitFor({ timeout: 2000 })
+  assert.equal(await combined.locator('annotation').textContent(), '\\alpha')
+  await page.evaluate(() => openPanel('x+'.repeat(180)+'y'))
+  await combined.waitFor({ timeout: 2000 })
+  assert.ok(await page.locator('aside .formula').evaluate(el => el.scrollWidth > el.clientWidth))
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+  await page.evaluate(() => {
+    document.body.style.cssText='background:white;color:#24292f;--vscode-editor-foreground:#24292f;--vscode-descriptionForeground:#41474e'
+    openPanel('',true)
+  })
+  await combined.waitFor({ timeout: 2000 })
+  assert.equal(await page.locator('aside label').textContent(),'连续插入')
+  await page.locator('aside').screenshot({path:local('../out/test/preview-light-zh.jpg'),quality:78})
+  await page.evaluate(() => { closePanel(); document.body.removeAttribute('style') })
+  await popup.waitFor({timeout: 2000})
+  assert.equal(await page.evaluate(() => { cancelAnimationFrame(window.monitor); return window.overlap }),false)
+  console.log('PASS: isolated Shadow MathML, formula fallback, local scroll, no tooltip overlap and restoration')
   await page.evaluate(() => {
     options.concealDelay = 0
     editor.dispatch({ selection: { anchor: 3 } })

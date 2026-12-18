@@ -47,6 +47,7 @@ export function mathAppearance(
   cm6: AddonCm6Runtime,
   getRegion: (view: EditorView, position: number) => MathRegion | null,
   getPrefs: () => Preferences,
+  owned: (view: EditorView) => boolean = () => false,
 ) {
   const { StateEffect, StateField } = cm6.state
   const { Decoration, showTooltip, ViewPlugin, WidgetType } = cm6.view
@@ -147,7 +148,7 @@ export function mathAppearance(
         if (this.disposed) return
         const prefs = getPrefs()
         const pos = view.state.selection.main.head
-        const region = view.hasFocus && prefs.preview ? getRegion(view, pos) : null
+        const region = view.hasFocus && prefs.preview && !owned(view) ? getRegion(view, pos) : null
         let next: Tooltip | null = null
         if (region && (region.mode === 'inline' || prefs.previewBlock)) {
           const tex = view.state.sliceDoc(region.from, region.to)

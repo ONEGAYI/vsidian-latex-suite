@@ -1,8 +1,12 @@
-import type { EditorView, KeyBinding } from '@codemirror/view'
+import { createCoordinator } from './completion/coordinator.ts'
+import { registerCompletions } from './completion/command-provider.ts'
+import { completionContextAt, type FormulaSyntax, type PreviousInput } from './completion/context.ts'
+import { prepareExpansion, matrixBody, mapMatrices, type Session, type ExpansionPlan } from './completion/plan.ts'
+import type { EditorView, KeyBinding, ViewUpdate } from '@codemirror/view'
 import { defineAddonPage } from 'vsidian-addon-sdk'
-import { activeGroups, isMath, createSnippetExpander, type Expansion, type Stop } from './snippets.ts'
+import { activeGroups, isMath, compileEffectiveSnippets, createSnippetExpander, type Expansion, type Stop } from './snippets.ts'
 import { fraction, mathRegion, type MathRegion } from './math.ts'
-import { bracketPairs, enlargement, fencedMathRegion, matrixEdit, taboutOffset } from './math-features.ts'
+import { bracketPairs, fencedMathRegion, matrixEdit, taboutOffset } from './math-features.ts'
 import { mathAppearance } from './math-appearance.ts'
 import './editor-features.css'
 
@@ -35,8 +39,7 @@ const names = {
 }
 
 defineAddonPage('ONEGAYI.vsidian-latex-suite', async sdk => {
-  const { cm6, syntax, viewIdentity } = sdk.experimental
-  const { commands } = sdk
+  const { cm6, syntax, viewIdentity, commands } = sdk
   if (!cm6 || !syntax || !viewIdentity || !commands) throw new Error('Missing Latex Suite editor SDK capabilities')
 
   const first = await sdk.channel.request(snippetTopics.watch, -1)
@@ -47,13 +50,13 @@ defineAddonPage('ONEGAYI.vsidian-latex-suite', async sdk => {
   const initial = first.result as RuntimeSnippets
   let revision = initial.revision
   let prefs = initial.preferences
+  let config = { ...initial, rules: compileEffectiveSnippets(initial.patches, prefs, initial.variables) }
   let expandSnippet = createSnippetExpander(initial.patches, prefs, initial.variables)
 
   const { EditorState, EditorSelection, StateEffect, StateField, Prec, ChangeSet, Compartment } = cm6.state
   const { EditorView, ViewPlugin, keymap } = cm6.view
   const { instanceIdOf } = viewIdentity
   const { lineTypeAt, inlineAt } = syntax
-  type Session = { stops: Stop[][]; index: number }
   const setSession = StateEffect.define<Session | null>()
   const session = StateField.define<Session | null>({
     create: () => null,
@@ -68,7 +71,9 @@ defineAddonPage('ONEGAYI.vsidian-latex-suite', async sdk => {
       const within = tr.newSelection.ranges.every(range => stops[value.index].some(stop =>
         stop.from <= range.from && range.to <= stop.to,
       ))
-      return within ? { stops, index: value.index } : null
+      const matrices = tr.docChanged ? mapMatrices(value, tr.changes) : value.matrices
+      return within || matrixBody({ matrices, index: value.index }, tr.newSelection.main.head)
+        ? { stops, index: value.index, matrices } : null
     },
   })
 
@@ -78,30 +83,18 @@ defineAddonPage('ONEGAYI.vsidian-latex-suite', async sdk => {
       ? ranges : ranges.slice(0, 1))
   }
 
-  function apply(view: EditorView, base: number, to: number, result: Expansion, region?: MathRegion | null): true {
-    const from = base + result.from
-    const end = from + result.insert.length
-    let changes = view.state.changes({ from, to, insert: result.insert })
-    const expanded = region && prefs.enlarge && result.insert.includes('\\') ? changes.apply(view.state.doc) : null
-    const nextFrom = region ? changes.mapPos(region.from, -1) : 0
-    const enlarged = expanded && region ? enlargement(expanded.sliceString(nextFrom, changes.mapPos(region.to, 1)), prefs) : []
-    const sizing = expanded && enlarged.length ? ChangeSet.of(enlarged.map(edit => ({
-      ...edit, from: edit.from + nextFrom, to: edit.to + nextFrom,
-    })), expanded.length) : null
-    if (sizing) changes = changes.compose(sizing)
-    const afterSizing = (at: number) => sizing ? sizing.mapPos(at, 1) : at
-    const parent = view.state.field(session)
-    const retained = parent && result.stops.length ? parent.stops.slice(parent.index + 1).map(group =>
-      group.map(stop => ({ from: changes.mapPos(stop.from, 1), to: changes.mapPos(stop.to, 1) })),
-    ) : []
-    const stops = result.stops.map(group => group.map(stop => ({ from: afterSizing(from + stop.from), to: afterSizing(from + stop.to) })))
-    stops.push(...retained)
+  function prepare(view: EditorView, base: number, to: number, result: Expansion, region?: MathRegion | null) {
+    return prepareExpansion({ state: view.state, ChangeSet, base, to, result, region, prefs, parent: view.state.field(session) })
+  }
+
+  function apply(view: EditorView, prepared: ExpansionPlan, completion = false): true {
+    const { changes, stops, anchor, selectFirst, session: next } = prepared
     view.dispatch({
       changes,
-      selection: stops.length ? selectGroup(view, stops[0]) : { anchor: afterSizing(end) },
-      effects: stops.length ? setSession.of({ stops, index: 0 }) : [],
+      selection: selectFirst ? selectGroup(view, stops[0]) : { anchor },
+      effects: setSession.of(next),
       scrollIntoView: true,
-      userEvent: 'input.type',
+      userEvent: completion ? 'input.complete' : 'input.type',
     })
     return true
   }
@@ -109,11 +102,14 @@ defineAddonPage('ONEGAYI.vsidian-latex-suite', async sdk => {
   function move(view: EditorView, step: number): boolean {
     const current = view.state.field(session)
     if (!current) return false
+    if (step === 1 && prefs.nextKey === prefs.cellKey && matrixBody(current, view.state.selection.main.head)) {
+      return handle(view, 'cell')
+    }
     const index = current.index + step
     if (index < 0 || index >= current.stops.length) return false
     view.dispatch({
       selection: selectGroup(view, current.stops[index]),
-      effects: setSession.of({ stops: current.stops, index }),
+      effects: setSession.of({ ...current, index }),
       scrollIntoView: true,
     })
     return true
@@ -174,19 +170,19 @@ defineAddonPage('ONEGAYI.vsidian-latex-suite', async sdk => {
       const result = expandSnippet(doc.sliceString(snippetBase, range.from) + pressed, after, mode, trigger, groups)
       if (result) {
         if (lineKind.kind === 'table' && result.insert.includes('\n')) return false
-        return apply(view, snippetBase, range.to, result, region)
+        return apply(view, prepare(view, snippetBase, range.to, result, region))
       }
     }
     if (!region) return false
     if (action === 'fraction' || (typeof action === 'object' && action.fraction)) {
       const plan = fraction(before, Math.max(region.from - base, line.from - base), groups, selected, prefs, equationBefore)
-      return plan ? apply(view, base, range.to, plan, region) : false
+      return plan ? apply(view, prepare(view, base, range.to, plan, region)) : false
     }
     if (!range.empty) return false
 
     if (action === 'delete-empty') {
       if (!prefs.deleteEmptyMath || region.fenced || region.from !== region.to || range.from !== region.from) return false
-      return apply(view, 0, region.end, { from: region.from - (region.end - region.to), insert: '', stops: [] })
+      return apply(view, prepare(view, 0, region.end, { from: region.from - (region.end - region.to), insert: '', stops: [] }))
     }
     if ((action === 'row' || action === 'cell' || action === 'exit') && isMath(groups)) {
       const plan = matrixEdit(doc, region, range.from, action, prefs)
@@ -201,8 +197,15 @@ defineAddonPage('ONEGAYI.vsidian-latex-suite', async sdk => {
           return true
         }
       }
-      if (plan.insert !== undefined) return apply(view, 0, range.to, { from: range.from, insert: plan.insert, stops: [] })
-      view.dispatch({ selection: { anchor: plan.cursor }, scrollIntoView: true, effects: setSession.of(null) })
+      if (plan.insert !== undefined) return apply(view, prepare(view, 0, range.to, { from: range.from, insert: plan.insert, stops: [] }))
+      const current = view.state.field(session)
+      const matrix = current?.matrices?.find(m => m.exit === plan.cursor)
+      let next: Session | null = null
+      if (current && matrix) {
+        const index = current.stops.findIndex((group, i) => i > matrix.index && group.some(stop => stop.from === plan.cursor))
+        if (index >= 0) next = { ...current, index }
+      }
+      view.dispatch({ selection: { anchor: plan.cursor }, scrollIntoView: true, effects: setSession.of(next) })
       return true
     }
     if (action !== 'tabout' || !prefs.tabout) return false
@@ -216,7 +219,23 @@ defineAddonPage('ONEGAYI.vsidian-latex-suite', async sdk => {
     return true
   }
 
-  const appearance = mathAppearance(cm6, regionAt, () => prefs)
+  const views = new Set<EditorView>()
+  const previous = new WeakMap<EditorView, PreviousInput>()
+  const owner = createCoordinator(view => queueMicrotask(() => {
+    if (views.has(view)) view.dispatch({ effects: appearance.refresh.of() })
+  }))
+  const appearance = mathAppearance(cm6, regionAt, () => prefs, owner.active)
+
+  function syntaxAt(view: EditorView): FormulaSyntax {
+    const id = instanceIdOf(view)
+    if (id === null) return { code: true }
+    const pos = view.state.selection.main.head
+    const line = lineTypeAt(id, pos)
+    const inline = inlineAt(id, pos)
+    if (!line.ok || !inline.ok) return { code: true }
+    return { formula: inline.kind === 'formula', block: line.kind === 'formula',
+      code: line.kind === 'code' || inline.kind === 'code', frontmatter: line.kind === 'frontmatter' }
+  }
   const settingsKeys = new Compartment()
   function bindings(): KeyBinding[] {
     const defined: [string, Action][] = [
@@ -228,10 +247,22 @@ defineAddonPage('ONEGAYI.vsidian-latex-suite', async sdk => {
     return defined.filter(([key]) => key !== '').map(([key, action]) => ({ key, run: view => handle(view, action) }))
   }
 
-  const views = new Set<EditorView>()
   const tracker = ViewPlugin.fromClass(class {
-    constructor(readonly view: EditorView) { views.add(view) }
-    destroy() { views.delete(this.view) }
+    syntax: FormulaSyntax
+    constructor(readonly view: EditorView) {
+      views.add(view)
+      this.syntax = syntaxAt(view)
+    }
+    update(update: ViewUpdate) {
+      if (!update.docChanged && !update.selectionSet) return
+      const old = update.startState.selection.main
+      if (update.docChanged && old.empty && update.transactions.length === 1 &&
+        update.transactions[0].isUserEvent('input.type')) {
+        previous.set(this.view, { doc: update.startState.doc, pos: old.head, syntax: this.syntax, changes: update.changes })
+      } else previous.delete(this.view)
+      this.syntax = syntaxAt(this.view)
+    }
+    destroy() { views.delete(this.view); previous.delete(this.view) }
   })
   const accepted = sdk.registerExtension([
     session,
@@ -258,6 +289,15 @@ defineAddonPage('ONEGAYI.vsidian-latex-suite', async sdk => {
   ])
   if (!accepted) throw new Error('Vsidian rejected the Latex Suite editor extension')
 
+  registerCompletions(sdk, {
+    config: () => config,
+    view: id => [...views].find(view => instanceIdOf(view) === id) ?? null,
+    context: view => completionContextAt(view.state.doc, view.state.selection.main.head, syntaxAt(view), previous.get(view)),
+    parent: view => view.state.field(session),
+    apply: (view, plan) => apply(view, plan, true),
+    owner,
+  })
+
   const labels = names[sdk.locale?.get().startsWith('zh') ? 'zh-cn' : 'en']
   for (const action of ['next', 'previous', 'fraction', 'manual', 'placeholder', 'row', 'cell', 'exit', 'tabout'] as const) {
     const result = commands.register({ id: action, title: labels[action], mode: 'live', writes: ['next', 'fraction', 'manual', 'row', 'cell'].includes(action) }, target => {
@@ -280,6 +320,7 @@ defineAddonPage('ONEGAYI.vsidian-latex-suite', async sdk => {
     if (!update) continue
     revision = update.revision
     prefs = update.preferences
+    config = { ...update, rules: compileEffectiveSnippets(update.patches, prefs, update.variables) }
     expandSnippet = createSnippetExpander(update.patches, prefs, update.variables)
     for (const view of views) {
       view.dispatch({ effects: [settingsKeys.reconfigure(Prec.high(keymap.of(bindings()))), appearance.refresh.of()] })

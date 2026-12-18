@@ -294,4 +294,11 @@ export function mountSettingsDirectory(
     button.addEventListener('click', () => open(page, button))
     listing.append(button)
   }
+
+  // Rebuild both preference forms after a factory reset, without remounting the snippet editor.
+  return () => {
+    if (snippetPanel.hidden) return
+    content.firstElementChild?.replaceWith(renderOptions(pages[0]))
+    content.lastElementChild?.replaceWith(renderOptions(advanced))
+  }
 }

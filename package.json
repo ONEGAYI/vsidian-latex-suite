@@ -29,11 +29,11 @@
   "main": "./dist/extension.cjs",
   "vsidianAddon": {
     "manifestVersion": 1,
-    "api": "^1.1.0",
+    "api": "^1.12.0",
     "experimental": {
-      "cm6": "^1.1.0",
-      "syntax": "^1.0.0",
-      "viewIdentity": "^1.0.0"
+      "suggestionLayout": "^1.0.0",
+      "suggestionRender": "^1.0.0",
+      "suggestionCell": "^1.0.0"
     }
   },
   "scripts": {
