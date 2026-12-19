@@ -129,3 +129,33 @@ test('textarea LF normalization preserves original CRLF functions without author
   const modified = changed.replace(original.replacementCode.replaceAll('\r\n','\n'),'()=>true')
   assert.throws(()=>parseSnippetDocument(draft.fromTextarea(modified),trusted),err=>err.issue.code==='function')
 })
+
+test('staged bulk enable/disable preserves temporary identity and pending edits for unsaved bare rules', () => {
+  const draft = new SnippetDraft(full, full, 1, 2)
+  const originalBare = '{trigger:"draftBulk",replacement:"original",options:"mA"}'
+  const editedBare = '{trigger:"draftBulk",replacement:"edited",options:"mA"}'
+  const docWithBare = parse(draft.buffer.source.replace(/\]\s*$/, '  ' + originalBare + ',\n]'))
+  const v = draft.edit(draft.buffer.source.replace(/\]\s*$/, '  ' + originalBare + ',\n]'))
+  assert.equal(draft.checked(v, { ok: true, document: docWithBare }), true)
+  const unsavedRow = draft.document.rows.at(-1)
+  assert.equal(unsavedRow.id, null)
+  const tempId = draft.key(unsavedRow)
+  draft.edits.set(tempId, { source: editedBare })
+
+  draft.manage('disable', [tempId])
+  const afterDisable = draft.document.rows.at(-1)
+  assert.equal(afterDisable.id, null)
+  assert.equal(afterDisable.enabled, false)
+  assert.equal(draft.key(afterDisable), tempId)
+  const projectedDisabled = parse(draft.project()).rows.at(-1)
+  assert.equal(projectedDisabled.enabled, false)
+  assert.match(projectedDisabled.source, /"edited"/)
+
+  draft.manage('enable', [tempId])
+  const afterEnable = draft.document.rows.at(-1)
+  assert.equal(afterEnable.enabled, true)
+  assert.equal(draft.key(afterEnable), tempId)
+  const projectedEnabled = parse(draft.project()).rows.at(-1)
+  assert.equal(projectedEnabled.enabled, true)
+  assert.match(projectedEnabled.source, /"edited"/)
+})

@@ -1,7 +1,7 @@
 import { bundledSnippetSources, parseSnippetSource } from './snippet-source.ts'
 import type { SnippetDraft as RowEdit, SettingsSnippet } from './snippet-protocol.ts'
 import { serializeSnippetDocument, type DocumentRow, type SnippetDocument } from './snippet-document.ts'
-import type { DocumentFailure, RestoreScope, SettingsSaveFailure, SettingsSnippets } from './snippet-protocol.ts'
+import type { DocumentFailure, RestoreScope, SettingsSaveFailure, SettingsSnippets, SnippetManagement } from './snippet-protocol.ts'
 
 export type SourceBuffer = { source: string; version: number } & (
   { status: 'synced' | 'checking' | 'valid' } | { status: 'invalid'; issue: SettingsSaveFailure['issue'] }
@@ -116,6 +116,21 @@ export class SnippetDraft {
     this.buffer = { source: serializeSnippetDocument(document), version: this.buffer.version + 1,
       status: document === this.baseline ? 'synced' : 'valid' }
     this.document = document
+  }
+
+  manage(action: SnippetManagement['action'], ids: readonly string[]) {
+    if (action === 'restore') return this.restore(ids)
+    const targets = new Set(ids)
+    this.replace({
+      rows: this.document.rows.flatMap(row => {
+        const id = this.key(row)
+        if (!targets.has(id)) return [row]
+        if (action === 'delete') return []
+        const next: DocumentRow = { ...row, enabled: action === 'enable' }
+        if (row.id === null) this.temporary.set(next, id)
+        return [next]
+      }),
+    })
   }
 
   reset() {

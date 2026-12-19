@@ -326,6 +326,8 @@ defineAddonPage('ONEGAYI.vsidian-latex-suite', async sdk => {
     const present = new Set(rows.map(r => r.id))
     removed = [...state.rows,...state.removed].filter(r => r.original && !present.has(r.id))
       .map(row => ({ ...row, source: row.original!, enabled: false }))
+    const removedIds = new Set(removed.map(r => r.id))
+    for (const id of [...checked]) if (!present.has(id) && !removedIds.has(id)) checked.delete(id)
     const visible = matchingRows()
     select(visible.find(row => row.id === prefer) ?? visible[0], message)
   }
@@ -427,11 +429,7 @@ defineAddonPage('ONEGAYI.vsidian-latex-suite', async sdk => {
   async function manage(action: SnippetManagement['action'], ids: string[]) {
     if (staged()) {
       // A valid unsaved document remains one atomic change set until Save all.
-      if (action === 'restore') draft.restore(ids)
-      else draft.replace({ rows: draft.document.rows.flatMap(row => {
-        if (!ids.includes(draft.key(row))) return [row]
-        return action === 'delete' ? [] : [{ ...row, enabled: action === 'enable' }]
-      }) })
+      draft.manage(action, ids)
     } else {
       const result = await change(snippetTopics.manage, {action, ids})
       if (!result) return
@@ -491,6 +489,7 @@ defineAddonPage('ONEGAYI.vsidian-latex-suite', async sdk => {
     draft.edits.delete(id)
     if (id && staged()) {
       const saved = state.rows.find(row => row.id === id)
+      if (!saved) checked.delete(id)
       draft.replace({rows:draft.document.rows.flatMap(row=>draft.key(row) === id ? saved ? [saved] : [] : [row])})
     }
     redraw()
