@@ -1,5 +1,6 @@
 import { matchSnippet, snippetApplies, type CompiledSnippet, type Expansion, type MathMode } from '../snippets.ts'
 import { defaultPreferences, type Preferences } from '../preferences.ts'
+import { cmd_symbols, greek, map_super, not_remap } from '../upstream/conceal_maps.ts'
 import { expandTemplate } from './plan.ts'
 
 export type Availability = 'insertable' | 'requires-selection' | 'requires-match' | 'context-mismatch'
@@ -74,4 +75,94 @@ export function buildSnippetIndex(rules: readonly CompiledSnippet[], context: Sn
     return item
   })
   return { revision, items, shortcuts }
+}
+
+const blackboardGlyphs: Readonly<Record<string, string>> = {
+  C: 'ℂ', H: 'ℍ', N: 'ℕ', P: 'ℙ', Q: 'ℚ', R: 'ℝ', Z: 'ℤ',
+}
+const calligraphicGlyphs: Readonly<Record<string, string>> = {
+  B: 'ℬ', E: 'ℰ', F: 'ℱ', H: 'ℋ', I: 'ℐ', L: 'ℒ', M: 'ℳ', R: 'ℛ',
+}
+
+function singleGlyph(value: string | undefined): string | undefined {
+  const trimmed = value?.trim()
+  if (!trimmed || Array.from(trimmed).length !== 1) return undefined
+  return trimmed
+}
+
+export function deriveSnippetIcon(entry: Pick<IndexedSnippet, 'trigger' | 'replacement' | 'visual'>): string {
+  if (entry.visual) return '⬚'
+  if (entry.trigger instanceof RegExp || typeof entry.replacement !== 'string') return '.*'
+  const text = entry.replacement.trim()
+  if (!text) return '◇'
+
+  const exactCmd = /^\\([A-Za-z]+)$/.exec(text)
+  if (exactCmd) {
+    return singleGlyph(greek[exactCmd[1]] ?? cmd_symbols[exactCmd[1]]) ?? 'ƒ'
+  }
+  const notCmd = /^\\not\s*\\([A-Za-z]+)$/.exec(text)
+  if (notCmd) {
+    return singleGlyph(not_remap[notCmd[1]]) ?? '≠'
+  }
+  const fontMatch = /^\\(mathbb|mathcal)\{([A-Z])\}$/.exec(text)
+  if (fontMatch) {
+    const table = fontMatch[1] === 'mathbb' ? blackboardGlyphs : calligraphicGlyphs
+    if (table[fontMatch[2]]) return table[fontMatch[2]]
+  }
+  if (/^\\begin\{/.test(text)) return '⊞'
+  const superMatch = /^\^\{?([^{}\s$])\}?$/.exec(text)
+  if (superMatch && map_super[superMatch[1]]) return map_super[superMatch[1]]
+  const superCmd = /^\^\{?\\([A-Za-z]+)\}?$/.exec(text)
+  if (superCmd) {
+    const mapped = singleGlyph(greek[superCmd[1]] ?? cmd_symbols[superCmd[1]])
+    if (mapped) return mapped
+  }
+  if (text === '^{-1}') return '⁻¹'
+  if (/^\\frac\b/.test(text)) return text.includes('\\partial') ? '∂' : '/'
+
+  const leadCmd = /^\\([A-Za-z]+)(?=$|[\s{_^$])/.exec(text)
+  if (leadCmd) {
+    const mapped = singleGlyph(greek[leadCmd[1]] ?? cmd_symbols[leadCmd[1]])
+    if (mapped) return mapped
+  }
+  const pairLead = /^([({[|])(?:\$\d|\$\{\d+:|[^a-zA-Z0-9\\])/.exec(text)
+  if (pairLead) return pairLead[1]
+  if (/\$(?:\d|\{\d+:|VISUAL\})/.test(text)) return '◇'
+  if (Array.from(text).length <= 2 && !text.includes('\\')) return text
+  return 'ƒ'
+}
+
+const originOrder: Readonly<Record<IndexedSnippet['origin'], number>> = { custom: 0, linked: 1, builtin: 2 }
+const featuredTriggers = [
+  'dint', 'par', '\\sum', '\\int', '@a', 'sq', 'lim', '\\prod', 'prod', 'sum',
+  'ddt', 'tayl', 'pmod', 'sr', 'cb', 'rd', 'oinf', 'infi', 'iint', 'oint',
+]
+
+function emptyQueryBucket(item: IndexedSnippet): number {
+  if (item.trigger instanceof RegExp) return 5
+  const name = item.name.trim()
+  if (name.length === 1 && !/[A-Za-z0-9]/.test(name)) return 4
+  const hasDesc = Boolean(item.description?.trim())
+  if (!/[A-Za-z0-9]/.test(name) && !hasDesc && name.length <= 3) return 3
+  if (item.origin === 'builtin' && featuredTriggers.includes(name)) return 0
+  if (hasDesc) return 1
+  return 2
+}
+
+export function compareEmptyQuerySnippets(a: IndexedSnippet, b: IndexedSnippet): number {
+  const originDiff = originOrder[a.origin] - originOrder[b.origin]
+  if (originDiff) return originDiff
+  const availDiff = Number(!!b.expansion) - Number(!!a.expansion)
+  if (availDiff) return availDiff
+  const bucketA = emptyQueryBucket(a)
+  const bucketB = emptyQueryBucket(b)
+  if (bucketA !== bucketB) return bucketA - bucketB
+  if (bucketA === 0) {
+    return featuredTriggers.indexOf(a.name.trim()) - featuredTriggers.indexOf(b.name.trim())
+  }
+  if (a.trigger instanceof RegExp && b.trigger instanceof RegExp) {
+    const descDiff = Number(Boolean(b.description?.trim())) - Number(Boolean(a.description?.trim()))
+    if (descDiff) return descDiff
+  }
+  return a.name.length - b.name.length || a.name.localeCompare(b.name)
 }

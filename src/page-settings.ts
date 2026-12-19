@@ -6,6 +6,7 @@ import { SnippetSourceError } from './snippet-source.ts'
 import type { DocumentDiff } from './snippet-document.ts'
 import { snippetSettingsText } from './settings-text.ts'
 import { mountSettingsDirectory } from './settings-directory.ts'
+import { mountHighlightedEditor } from './snippet-highlight.ts'
 import './settings.css'
 
 const newSource = '{\n  trigger: "",\n  replacement: "",\n  options: "mA",\n}'
@@ -122,6 +123,7 @@ defineAddonPage('ONEGAYI.vsidian-latex-suite', async sdk => {
   const discard = actionButton(label.discard)
   actions.append(save, discard, restore, removeOne)
   form.append(heading, source, hint, actions)
+  const sourceHighlight = mountHighlightedEditor(source, { wrap: true })
   grid.append(toolbar, list, form)
   const whole = element('div', 'ls-whole')
   const instructions = element('p', 'ls-snippet-hint')
@@ -140,6 +142,11 @@ defineAddonPage('ONEGAYI.vsidian-latex-suite', async sdk => {
   const resetDoc = actionButton(label.resetSource)
   footer.append(saveDoc, resetDoc)
   whole.append(instructions, documentText)
+  const docHighlight = mountHighlightedEditor(documentText, { wrap: false })
+  sdk.onDispose(() => {
+    sourceHighlight.dispose()
+    docHighlight.dispose()
+  })
   const dialog = element('dialog', 'ls-snippet-dialog')
   section.append(header, linked, filters, grid, whole, feedback, status, footer, dialog)
   root.append(section)
@@ -307,6 +314,8 @@ defineAddonPage('ONEGAYI.vsidian-latex-suite', async sdk => {
     hint.textContent = isRemoved() ? [row?.description, label.removedHint].filter(Boolean).join(' · ')
       : row?.original && /\breplacement:\s*(?:function\b|\([^)]*\)\s*=>)/.test(row.original) ? label.functionHint : label.hint
     source.removeAttribute('aria-invalid')
+    sourceHighlight.setErrorLine(null)
+    sourceHighlight.sync()
     updateControls()
     drawList()
     report(message ?? (draft.dirty ? label.pending : ''))
@@ -331,6 +340,7 @@ defineAddonPage('ONEGAYI.vsidian-latex-suite', async sdk => {
     if (Object.keys(patch).length) draft.edits.set(id, patch)
     else draft.edits.delete(id)
     source.removeAttribute('aria-invalid')
+    sourceHighlight.setErrorLine(null)
     report(draft.dirty ? label.pending : '')
     updateControls()
   }
@@ -370,7 +380,13 @@ defineAddonPage('ONEGAYI.vsidian-latex-suite', async sdk => {
     const result = outcome.result as SaveSnippetResult | SaveDocumentResult | SaveSettingsResult
     if (!result.ok) {
       report(errorText(result.issue), true)
-      if (topic === snippetTopics.save) source.setAttribute('aria-invalid','true')
+      const line = 'line' in result.issue ? result.issue.line ?? null : null
+      if (topic === snippetTopics.save) {
+        source.setAttribute('aria-invalid','true')
+        sourceHighlight.setErrorLine(line)
+      } else if (topic === snippetTopics.saveDocument) {
+        docHighlight.setErrorLine(line)
+      }
       return
     }
     return result
@@ -482,12 +498,14 @@ defineAddonPage('ONEGAYI.vsidian-latex-suite', async sdk => {
 
   function showBuffer() {
     documentText.value = draft.buffer.source
+    docHighlight.sync()
     showValidation()
   }
 
   function showValidation() {
     const {status} = draft.buffer
     documentText.setAttribute('aria-invalid',String(status === 'invalid'))
+    docHighlight.setErrorLine(status === 'invalid' && 'line' in draft.buffer.issue ? draft.buffer.issue.line ?? null : null)
     badge.dataset.state = status
     badge.textContent = status === 'checking' ? label.checking : status === 'invalid' ? label.invalid : label.valid
     changes.textContent = diff && status === 'valid' ? copy.summary(diff) : ''
@@ -526,6 +544,7 @@ defineAddonPage('ONEGAYI.vsidian-latex-suite', async sdk => {
     } catch (error) {
       if (!(error instanceof SnippetSourceError)) throw error
       source.setAttribute('aria-invalid','true')
+      sourceHighlight.setErrorLine(error.issue.line ?? null)
       report(errorText(error.issue),true)
       return false
     }
@@ -540,7 +559,10 @@ defineAddonPage('ONEGAYI.vsidian-latex-suite', async sdk => {
       if (sourceMode) {
         draft.checked(draft.edit(text),result)
         showValidation()
-      } else source.setAttribute('aria-invalid','true')
+      } else {
+        source.setAttribute('aria-invalid','true')
+        sourceHighlight.setErrorLine(null)
+      }
       report(errorText(result.issue),true)
       return false
     }
@@ -570,6 +592,7 @@ defineAddonPage('ONEGAYI.vsidian-latex-suite', async sdk => {
     if (next) {
       report('')
       updateControls()
+      docHighlight.sync()
     } else redraw()
     return true
   }

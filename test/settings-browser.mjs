@@ -109,6 +109,52 @@ try {
   const selected = page.locator('.ls-snippet-rule[aria-pressed="true"]')
   const selectedColor = await selected.evaluate(node => getComputedStyle(node).backgroundColor)
   assert.equal(selectedColor, 'rgb(9, 71, 113)')
+  const highlightMetrics = async locator => locator.evaluate(textarea => {
+    const editorBox = textarea.closest('.ls-code-editor')
+    const highlight = editorBox?.querySelector('.ls-code-highlight')
+    const content = highlight?.querySelector('.ls-code-content')
+    if (!editorBox || !highlight || !content) return null
+    const ta = getComputedStyle(textarea)
+    const pre = getComputedStyle(highlight)
+    const codeStyle = getComputedStyle(content)
+    return {
+      wrap: editorBox.dataset.wrap,
+      ariaHidden: highlight.getAttribute('aria-hidden'),
+      taColor: ta.color,
+      taBg: ta.backgroundColor,
+      caretColor: ta.caretColor,
+      sameMetrics: ta.fontFamily === pre.fontFamily
+        && ta.fontSize === pre.fontSize
+        && ta.lineHeight === pre.lineHeight
+        && ta.tabSize === pre.tabSize
+        && ta.paddingTop === codeStyle.paddingTop
+        && ta.paddingLeft === codeStyle.paddingLeft
+        && ta.paddingRight === codeStyle.paddingRight
+        && ta.paddingBottom === codeStyle.paddingBottom
+        && ta.whiteSpace === pre.whiteSpace,
+      scrollHeightDiff: Math.abs(highlight.scrollHeight - textarea.scrollHeight),
+      clientWidthDiff: Math.abs(highlight.clientWidth - textarea.clientWidth),
+      textMatch: highlight.textContent.replaceAll('\u200b', '') === textarea.value.replaceAll('\n', ''),
+      tokens: [...content.querySelectorAll('[class^="ls-tok-"]')].map(node => node.className),
+      errorLines: [...content.querySelectorAll('.ls-code-line')].flatMap((node, idx) =>
+        node.classList.contains('ls-code-line-error') ? [idx + 1] : []),
+      unsafeNodes: highlight.querySelectorAll('script, img, svg, iframe').length,
+    }
+  })
+  const itemHighlight = await highlightMetrics(editor)
+  assert.ok(itemHighlight)
+  assert.equal(itemHighlight.wrap, 'on')
+  assert.equal(itemHighlight.ariaHidden, 'true')
+  assert.equal(itemHighlight.taColor, 'rgba(0, 0, 0, 0)')
+  assert.equal(itemHighlight.taBg, 'rgba(0, 0, 0, 0)')
+  assert.notEqual(itemHighlight.caretColor, 'rgba(0, 0, 0, 0)')
+  assert.equal(itemHighlight.sameMetrics, true, 'item editor textarea and mirror must share exact typography and padding')
+  assert.ok(itemHighlight.scrollHeightDiff <= 2, `item scrollHeight drift: ${itemHighlight.scrollHeightDiff}`)
+  assert.ok(itemHighlight.clientWidthDiff <= 1, `item clientWidth drift: ${itemHighlight.clientWidthDiff}`)
+  assert.equal(itemHighlight.textMatch, true, 'item mirror text must match textarea value')
+  assert.ok(itemHighlight.tokens.includes('ls-tok-key'))
+  assert.ok(itemHighlight.tokens.includes('ls-tok-string'))
+  assert.deepEqual(itemHighlight.errorLines, [])
 
   const hot = store.watch((await store.settings()).revision)
   await editor.fill('{ trigger: "sr", replacement: "^{4}", options: "mA" }')
@@ -139,10 +185,13 @@ try {
   await editor.fill('{ trigger: "qms", replacement: () => "unsafe", options: "mA" }')
   await save.click()
   await status.getByText('JavaScript 函数', { exact: false }).waitFor()
+  const itemErrorHighlight = await highlightMetrics(editor)
+  assert.deepEqual(itemErrorHighlight.errorLines, [1], 'item editor must mark issue.line on validation failure')
   assert.equal(await readFile(file, 'utf8'), lastSaved)
   await code.click()
   await status.getByText('JavaScript 函数', { exact: false }).waitFor()
   await button('放弃未保存修改').click()
+  assert.deepEqual((await highlightMetrics(editor)).errorLines, [], 'discarding invalid item must clear error line')
 
   await search.fill('sr')
   await page.getByRole('button', { name: /sr mA 已停用/, exact: true }).click()
@@ -176,6 +225,15 @@ try {
   const sourceBeforeEdit = await editor.inputValue()
   await editor.fill(sourceBeforeEdit + '\n')
   await editor.fill(sourceBeforeEdit)
+  await editor.fill('{ trigger: "<script>alert(1)</script>", replacement: "\\\\frac{$0}{${1:x}}", options: "mA" }')
+  await editor.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+  const xssHighlight = await highlightMetrics(editor)
+  assert.equal(xssHighlight.unsafeNodes, 0, 'highlighter must never parse snippet HTML as DOM nodes')
+  assert.equal(xssHighlight.textMatch, true, 'item mirror must match textarea after input rAF')
+  assert.ok(xssHighlight.tokens.includes('ls-tok-placeholder'))
+  assert.ok(xssHighlight.tokens.includes('ls-tok-escape'))
+  await editor.fill(sourceBeforeEdit)
+  await editor.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
   assert.deepEqual({
     searchTabFocusesSelectAll,
     announcementsWhileEditing: await page.evaluate(() => globalThis.selectionAnnouncements),
@@ -333,10 +391,55 @@ try {
   await doc.fill(initial.replace(srDefault,srDefault.replace('"mA"','"!"')))
   await page.locator('.ls-snippet-status.ls-snippet-error').filter({hasText:/\d+:\d+/}).waitFor()
   assert.ok(await saveDoc.isDisabled())
+  const errLineMatch = (await status.textContent()).match(/\((\d+):(\d+)\)/)
+  assert.ok(errLineMatch)
+  const docErrorHighlight = await highlightMetrics(doc)
+  assert.equal(docErrorHighlight.wrap, 'off')
+  assert.equal(docErrorHighlight.sameMetrics, true, 'whole editor textarea and mirror must share exact typography and padding')
+  assert.equal(docErrorHighlight.textMatch, true, 'whole mirror text must match document textarea value')
+  assert.deepEqual(docErrorHighlight.errorLines, [Number(errLineMatch[1])], 'whole editor must mark issue.line on validation failure')
+  assert.ok(docErrorHighlight.tokens.includes('ls-tok-comment'))
+  assert.ok(docErrorHighlight.tokens.includes('ls-tok-key'))
+  assert.ok(docErrorHighlight.tokens.includes('ls-tok-literal'))
+  assert.ok(docErrorHighlight.tokens.includes('ls-tok-string'))
+  assert.ok(docErrorHighlight.tokens.includes('ls-tok-escape'))
+  assert.ok(docErrorHighlight.tokens.includes('ls-tok-placeholder'))
+  assert.ok(docErrorHighlight.tokens.includes('ls-tok-regex'))
+  assert.ok(docErrorHighlight.tokens.includes('ls-tok-keyword'))
+  assert.ok(docErrorHighlight.tokens.includes('ls-tok-number'))
+  assert.ok(docErrorHighlight.scrollHeightDiff <= 2, `whole scrollHeight drift: ${docErrorHighlight.scrollHeightDiff}`)
+  const scrollSync = await doc.evaluate(async textarea => {
+    const highlight = textarea.closest('.ls-code-editor').querySelector('.ls-code-highlight')
+    const targetTop = Math.min(420, Math.max(0, textarea.scrollHeight - textarea.clientHeight))
+    const targetLeft = Math.min(120, Math.max(0, textarea.scrollWidth - textarea.clientWidth))
+    textarea.scrollTop = targetTop
+    textarea.scrollLeft = targetLeft
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+    return {
+      expectedTop: textarea.scrollTop,
+      actualTop: highlight.scrollTop,
+      expectedLeft: textarea.scrollLeft,
+      actualLeft: highlight.scrollLeft,
+    }
+  })
+  assert.ok(scrollSync.expectedTop > 0, 'document should be vertically scrollable for scroll sync check')
+  assert.equal(scrollSync.actualTop, scrollSync.expectedTop, 'highlight scrollTop must match textarea scrollTop')
+  assert.equal(scrollSync.actualLeft, scrollSync.expectedLeft, 'highlight scrollLeft must match textarea scrollLeft')
+  const errLineTop = Number(errLineMatch[1])
+  await doc.evaluate((textarea, line) => {
+    const lineHeight = parseFloat(getComputedStyle(textarea).lineHeight) || 21
+    textarea.scrollTop = Math.max(0, (line - 4) * lineHeight)
+    textarea.scrollLeft = 0
+  }, errLineTop)
+  await doc.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+  await shot('source-error-dark')
   const bare = '{trigger:"mineB6",replacement:"x",options:"mA"}'
   const withBare = initial.replace(/\]\s*$/,bare+']')
   await doc.fill(withBare)
   await valid()
+  assert.deepEqual((await highlightMetrics(doc)).errorLines, [], 'fixing invalid source must clear error line')
+  await doc.evaluate(node=>{node.scrollTop=0;node.scrollLeft=0})
+  await doc.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
   await shot('source-dark')
   await saveDoc.click()
   await saved()
@@ -373,6 +476,8 @@ try {
   await doc.fill((await doc.inputValue())+'\n// unfinished')
   await valid()
   await doc.evaluate(node=>{node.scrollTop=0;node.scrollLeft=0})
+  await doc.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+  assert.equal(await doc.evaluate(node => node.closest('.ls-code-editor').querySelector('.ls-code-highlight').scrollTop), 0)
   await shot('source-light')
   await restore.click()
   assert.equal(await button('取消').evaluate(el=>document.activeElement===el),true)

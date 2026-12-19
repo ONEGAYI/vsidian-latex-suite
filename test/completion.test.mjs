@@ -5,7 +5,7 @@ import { completionCatalog } from '../src/completion/catalog.ts'
 import { macroPolicy } from '../src/completion/macro-policy.ts'
 import { compileEffectiveSnippets, createSnippetExpander } from '../src/snippets.ts'
 import { defaultId } from '../src/snippet-rules.ts'
-import { buildSnippetIndex } from '../src/completion/snippet-index.ts'
+import { buildSnippetIndex, compareEmptyQuerySnippets, deriveSnippetIcon } from '../src/completion/snippet-index.ts'
 import { rank, matchTier } from '../src/completion/rank.ts'
 import { defaultPreferences } from '../src/preferences.ts'
 
@@ -128,4 +128,63 @@ test('both environment templates include required arguments and render after fil
       katex.renderToString(insert.slice(0,body) + 'x' + insert.slice(body),{throwOnError:true,strict:false,displayMode:true})
     }
   }
+})
+
+test('deriveSnippetIcon maps symbols, templates, visual, regex and fallbacks concisely', () => {
+  const cases = [
+    [{ trigger: '@a', replacement: '\\alpha', visual: false }, 'α'],
+    [{ trigger: 'sq', replacement: '\\sqrt{ $0 }$1', visual: false }, '√'],
+    [{ trigger: '\\sum', replacement: '\\sum_{${0:i}=${1:1}}^{${2:N}} $3', visual: false }, '∑'],
+    [{ trigger: 'notin', replacement: '\\not\\in', visual: false }, '∉'],
+    [{ trigger: 'RR', replacement: '\\mathbb{R}', visual: false }, 'ℝ'],
+    [{ trigger: 'LL', replacement: '\\mathcal{L}', visual: false }, 'ℒ'],
+    [{ trigger: 'sr', replacement: '^{2}', visual: false }, '²'],
+    [{ trigger: 'invs', replacement: '^{-1}', visual: false }, '⁻¹'],
+    [{ trigger: 'dag', replacement: '^{\\dagger}', visual: false }, '†'],
+    [{ trigger: 'par', replacement: '\\frac{ \\partial ${0:y} }{ \\partial ${1:x} } $2', visual: false }, '∂'],
+    [{ trigger: '//', replacement: '\\frac{$0}{$1}$2', visual: false }, '/'],
+    [{ trigger: 'mat', replacement: '\\begin{pmatrix}\n$0\n\\end{pmatrix}', visual: false }, '⊞'],
+    [{ trigger: 'U', replacement: '\\underbrace{ ${VISUAL} }_{ $0 }', visual: true }, '⬚'],
+    [{ trigger: /(\d)rt/, replacement: '\\sqrt[[[0]]]{ $0 }$1', visual: false }, '.*'],
+    [{ trigger: /iden(\d)/, replacement: () => 'x', visual: false }, '.*'],
+    [{ trigger: 'lim', replacement: '\\lim_{ ${0:n} \\to ${1:\\infty} } $2', visual: false }, '◇'],
+    [{ trigger: 'Re', replacement: '\\mathrm{Re}', visual: false }, 'ƒ'],
+    [{ trigger: '(', replacement: '($0)$1', visual: false }, '('],
+    [{ trigger: 'empty', replacement: '   ', visual: false }, '◇'],
+  ]
+  for (const [entry, expected] of cases) {
+    assert.equal(deriveSnippetIcon(entry), expected, String(entry.trigger))
+  }
+})
+
+test('compareEmptyQuerySnippets prioritizes custom > linked > readable builtins before punctuation and regex', () => {
+  const patches = [
+    { id: 'user:punct', enabled: true, rule: { trigger: '!', replacement: '!=', options: 'm' } },
+    { id: 'user:linked:0', enabled: true, rule: { trigger: 'lnk', replacement: '\\kappa', options: 'm' } },
+    { id: 'user:vis', enabled: true, rule: { trigger: 'V', replacement: '\\vec{${VISUAL}}', options: 'mv' } },
+  ]
+  const index = buildSnippetIndex(
+    compileEffectiveSnippets(patches, defaultPreferences, {}),
+    { mode: 'inline', groups: [], selected: '', before: 'x', after: '' },
+    1,
+  )
+  const ordered = [...index.items].sort(compareEmptyQuerySnippets)
+  assert.deepEqual(ordered.slice(0, 3).map(x => [x.origin, x.name]), [
+    ['custom', '!'],
+    ['custom', 'V'],
+    ['linked', 'lnk'],
+  ])
+  const builtins = ordered.filter(x => x.origin === 'builtin' && x.expansion)
+  const pos = name => builtins.findIndex(x => x.name === name)
+  for (const top of ['dint', 'par', '\\sum', '\\int', '@a', 'sq']) {
+    assert.ok(pos(top) >= 0 && pos(top) < 6, top)
+  }
+  const arrowPos = pos('->')
+  const underPos = pos('_')
+  const parenPos = pos('(')
+  const firstRegexPos = builtins.findIndex(x => x.trigger instanceof RegExp)
+  assert.ok(pos('sq') < arrowPos)
+  assert.ok(arrowPos < underPos)
+  assert.ok(arrowPos < parenPos)
+  assert.ok(firstRegexPos === -1 || parenPos < firstRegexPos)
 })

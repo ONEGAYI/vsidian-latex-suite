@@ -198,6 +198,134 @@
 }
 .ls-snippets .ls-snippet-source[aria-invalid='true'] { border-color: var(--vscode-errorForeground); }
 
+.ls-code-editor {
+  --ls-code-pad-y: 10px;
+  --ls-code-pad-x: 10px;
+  --ls-code-line-height: 1.55;
+  --ls-code-fg: var(--vscode-input-foreground, var(--vscode-foreground));
+  position: relative;
+  width: 100%;
+  background: var(--vscode-input-background);
+  border-radius: 2px;
+}
+.ls-whole .ls-code-editor {
+  --ls-code-pad-y: 12px;
+  --ls-code-pad-x: 14px;
+  --ls-code-line-height: 1.65;
+  border-radius: 6px;
+}
+.ls-code-highlight {
+  position: absolute;
+  top: 0;
+  left: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  box-sizing: border-box;
+  overflow: hidden;
+  pointer-events: none;
+  user-select: none;
+  color: var(--ls-code-fg);
+  background: transparent;
+  font-family: var(--vscode-editor-font-family, monospace);
+  font-size: 13px;
+  line-height: var(--ls-code-line-height);
+  tab-size: 2;
+  letter-spacing: 0;
+  word-spacing: 0;
+  font-variant-ligatures: none;
+}
+.ls-code-content {
+  display: block;
+  box-sizing: border-box;
+  margin: 0;
+  padding: var(--ls-code-pad-y) var(--ls-code-pad-x);
+  font: inherit;
+  tab-size: inherit;
+  letter-spacing: inherit;
+  word-spacing: inherit;
+  font-variant-ligatures: inherit;
+}
+.ls-code-editor[data-wrap='on'] :is(.ls-code-highlight, .ls-code-content, .ls-code-input) {
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+}
+.ls-code-editor[data-wrap='on'] .ls-code-content {
+  width: 100%;
+}
+.ls-code-editor[data-wrap='off'] :is(.ls-code-highlight, .ls-code-content, .ls-code-input) {
+  white-space: pre;
+}
+.ls-code-editor[data-wrap='off'] .ls-code-content {
+  min-width: 100%;
+  width: max-content;
+}
+.ls-code-line {
+  display: block;
+  min-height: 1lh;
+}
+.ls-code-line-error {
+  margin-inline: calc(-1 * var(--ls-code-pad-x));
+  padding-inline: var(--ls-code-pad-x);
+  background: color-mix(in srgb, var(--vscode-charts-red, var(--vscode-errorForeground, #c24b4b)) 16%, transparent);
+  box-shadow: inset 3px 0 0 var(--vscode-errorForeground, var(--vscode-charts-red, #c24b4b));
+}
+.ls-snippets .ls-code-editor > textarea.ls-snippet-source {
+  position: relative;
+  z-index: 1;
+  padding: var(--ls-code-pad-y) var(--ls-code-pad-x);
+  font-family: var(--vscode-editor-font-family, monospace);
+  font-size: 13px;
+  line-height: var(--ls-code-line-height);
+  tab-size: 2;
+  letter-spacing: 0;
+  word-spacing: 0;
+  font-variant-ligatures: none;
+  border-radius: inherit;
+  color: transparent;
+  background: transparent;
+  caret-color: var(--vscode-editorCursor-foreground, var(--vscode-foreground));
+}
+.ls-snippets .ls-code-editor > textarea.ls-snippet-source::selection {
+  background: color-mix(in srgb, var(--vscode-editor-selectionBackground, var(--vscode-focusBorder, #264f78)) 40%, transparent);
+  color: transparent;
+}
+.ls-tok-comment {
+  color: var(--vscode-descriptionForeground, color-mix(in srgb, var(--ls-code-fg) 60%, transparent));
+}
+.ls-tok-key {
+  color: color-mix(in srgb, var(--vscode-charts-blue, #2b7bc4) 84%, var(--ls-code-fg));
+}
+.ls-tok-keyword {
+  color: color-mix(in srgb, var(--vscode-charts-purple, #8b55b8) 84%, var(--ls-code-fg));
+}
+.ls-tok-literal {
+  color: color-mix(in srgb, color-mix(in srgb, var(--vscode-charts-blue, #2b7bc4) 64%, var(--vscode-charts-purple, #8b55b8)) 82%, var(--ls-code-fg));
+}
+.ls-tok-number {
+  color: color-mix(in srgb, var(--vscode-charts-orange, #c46a20) 80%, var(--ls-code-fg));
+}
+.ls-tok-string {
+  color: color-mix(in srgb, var(--vscode-charts-green, #2f8a57) 84%, var(--ls-code-fg));
+}
+.ls-tok-escape {
+  color: color-mix(in srgb, var(--vscode-charts-yellow, #b88418) 84%, var(--ls-code-fg));
+}
+.ls-tok-placeholder {
+  color: color-mix(in srgb, var(--vscode-charts-orange, #c46a20) 88%, var(--ls-code-fg));
+  background: color-mix(in srgb, currentColor 14%, transparent);
+  border-radius: 2px;
+}
+.ls-tok-regex {
+  color: color-mix(in srgb, var(--vscode-charts-red, #c24b4b) 84%, var(--ls-code-fg));
+}
+.ls-tok-punctuation {
+  color: color-mix(in srgb, var(--ls-code-fg) 62%, transparent);
+}
+.ls-tok-operator {
+  color: color-mix(in srgb, var(--ls-code-fg) 84%, transparent);
+}
+
 .ls-primary {
   color: var(--vscode-button-foreground);
   background: var(--vscode-button-background);

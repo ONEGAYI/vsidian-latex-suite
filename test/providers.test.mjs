@@ -26,7 +26,7 @@ test('ownership is per-view; stale abort cannot reveal a tooltip between provide
   assert.deepEqual(events,[a,a,a])
 })
 
-function fixture(marked, prefs = defaultPreferences, zh = true) {
+function fixture(marked, prefs = defaultPreferences, zh = true, patches = []) {
   const pos = marked.indexOf('¦')
   const state = EditorState.create({doc:marked.replace('¦',''),selection:{anchor:pos}})
   const view = {state}
@@ -38,7 +38,7 @@ function fixture(marked, prefs = defaultPreferences, zh = true) {
       suggestionRender:register((id,slot,fn)=>renders[id]=fn),suggestionCell:register(()=>{})}}
   const target = {info:{instanceId:'v',targetDocUri:'doc',editable:true},editor:{getSnapshot:()=>({ok:true,snapshot:{revision:5}})}}
   const base = {head:pos,anchor:pos,instanceId:'v',revision:5,docUri:'doc',selectionText:'',containers:[],cause:'input'}
-  const config = {preferences:prefs,variables:{},revision:2,rules:compileEffectiveSnippets([],prefs)}
+  const config = {preferences:prefs,variables:{},revision:2,rules:compileEffectiveSnippets(patches,prefs)}
   const applied = [], claims = []
   const sessions = registerCompletions(sdk,{view:id=>id==='v'?view:null,config:()=>config,context:()=>completionContextAt(state.doc,pos,{formula:true}),
     parent:()=>null,apply:(v,plan)=>applied.push(plan),owner:{claim:v=>claims.push(v)}})
@@ -83,6 +83,59 @@ test('commands register without claiming during probes; tabs, disabled reasons a
   const off = fixture('$\\¦+x$',{...defaultPreferences,snippetsEnabled:false},false)
   assert.match(off.query('mathCommands','snippets').items[0].label,/disabled/i)
   assert.ok(off.query('mathCommands','commands').items.length>700)
+})
+
+test('commands and snippets align icon slots, format subtitles and keep non-empty ranking intact', () => {
+  const patches = [
+    { id: 'user:pf', enabled: true, rule: { trigger: 'pf', replacement: '\\frac{\\partial ${0:y}}{\\partial ${1:x}}$2', options: 'm', description: '偏导分式' } },
+    { id: 'user:dyn', enabled: true, rule: { trigger: 'myfn', replacement: () => 'x', options: 'm' } },
+    { id: 'user:linked:0', enabled: true, rule: { trigger: 'lk', replacement: '\\lambda', options: 'm' } },
+    { id: 'user:sub', enabled: true, rule: { trigger: 'xxdint', replacement: '\\int', options: 'm' } },
+    { id: 'user:same', enabled: true, rule: { trigger: 'dint', replacement: '\\int_a^b', options: 'm' } },
+    { id: 'user:linked:1', enabled: true, rule: { trigger: 'dint', replacement: '\\int_c^d', options: 'm' } },
+  ]
+  const f = fixture('$\\¦+x$', defaultPreferences, true, patches)
+  const cmds = f.query('mathCommands', 'commands', '').items
+  assert.ok(cmds.every(x => x.icon && Array.from(x.icon.trim()).length >= 1))
+  assert.equal(cmds.find(x => x.label === '\\frac').icon, '/')
+
+  const snippets = f.query('mathCommands', 'snippets', '').items
+  assert.ok(snippets.every(x => x.icon && Array.from(x.icon.trim()).length >= 1 && Array.from(x.icon).length <= 2))
+  assert.deepEqual(snippets.slice(0, 4).map(x => [x.badge, x.label]), [
+    ['自定义', 'pf'],
+    ['自定义', 'dint'],
+    ['自定义', 'xxdint'],
+    ['自定义', 'myfn'],
+  ])
+  assert.equal(snippets.find(x => x.label === 'myfn').disabled, true)
+  assert.deepEqual(snippets.slice(4, 6).map(x => [x.badge, x.label]), [
+    ['关联', 'lk'],
+    ['关联', 'dint'],
+  ])
+  const builtinTop = snippets.slice(6, 12).map(x => x.label)
+  assert.ok(!builtinTop.some(label => ['_', '(', '{', '[', '"'].includes(label)))
+  assert.deepEqual(builtinTop.slice(0, 4), ['dint', 'par', '\\sum', '\\int'])
+  assert.equal(snippets.find(x => x.label === 'pf').subtitle, '偏导分式 · \\frac{\\partial y}{\\partial x}')
+  assert.equal(snippets.find(x => x.label === 'pf').icon, '∂')
+  assert.equal(snippets.find(x => x.label === 'myfn').subtitle, '动态片段')
+  assert.equal(snippets.find(x => x.label === 'myfn').icon, '.*')
+  assert.equal(snippets.find(x => x.label === 'dint' && x.badge === '内置').subtitle, 'Definite integral · \\int_{0}^{1} \\, dx')
+  assert.equal(snippets.find(x => x.label === 'pmod').subtitle, 'Parenthesized modulo (\\pmod{n})')
+  assert.equal(snippets.find(x => x.label === 'tayl').subtitle, 'Taylor expansion')
+  assert.equal(snippets.find(x => x.label === 'par').subtitle, '\\frac{ \\partial y }{ \\partial x }')
+  assert.equal(snippets.find(x => x.label === '@a').subtitle, '\\alpha')
+
+  // Non-empty query keeps match tier ahead of origin, breaking ties by custom > linked > builtin.
+  const ranked = f.query('mathCommands', 'snippets', 'dint').items
+  assert.deepEqual(ranked.slice(0, 4).map(x => [x.badge, x.label]), [
+    ['自定义', 'dint'],
+    ['关联', 'dint'],
+    ['内置', 'dint'],
+    ['自定义', 'xxdint'],
+  ])
+  // Prefix/exact builtin beats substring custom.
+  const prefixRank = f.query('mathCommands', 'snippets', 'int').items
+  assert.ok(prefixRank.findIndex(x => x.label === '\\int') < prefixRank.findIndex(x => x.label === 'xxdint'))
 })
 
 test('environment name, paired body, parameters, quoted indentation and existing end', () => {

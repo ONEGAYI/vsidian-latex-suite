@@ -4,7 +4,7 @@ import type { AddonSuggestionContext, AddonSuggestionItem, AddonSuggestionRegist
 import type { Preferences } from '../preferences.ts'
 import type { CompiledSnippet, Expansion } from '../snippets.ts'
 import { completionCatalog, type CatalogItem } from './catalog.ts'
-import { buildSnippetIndex, type IndexedSnippet } from './snippet-index.ts'
+import { buildSnippetIndex, compareEmptyQuerySnippets, deriveSnippetIcon, type IndexedSnippet } from './snippet-index.ts'
 import type { CompletionContext } from './context.ts'
 import { rank } from './rank.ts'
 import { expandTemplate, fillPreview, prepareExpansion, type ExpansionPlan, type Session } from './plan.ts'
@@ -37,6 +37,34 @@ function priority(item: CatalogItem) {
 }
 function checked(result: { ok: boolean; reason?: string }) {
   if (!result.ok) throw new Error('Latex Suite registration: ' + result.reason)
+}
+function fallbackCatalogIcon(entry: CatalogItem): string {
+  if (entry.kind === 'environment') return '⊞'
+  if (/^[dtc]?frac$/.test(entry.name)) return '/'
+  if (entry.category === 'operator') return 'ƒ'
+  if (entry.category === 'spacing') return '␣'
+  return '◇'
+}
+function simplifyTemplate(text: string): string {
+  return text
+    .replace(/\$\{\d+:([^}]*)\}/g, '$1')
+    .replace(/\$\{VISUAL\}/g, '▢')
+    .replace(/\$\d+/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+}
+function snippetSubtitle(entry: IndexedSnippet, template: string, zh: boolean): string {
+  const desc = entry.description?.trim()
+  const compact = template.replace(/\s+/g, ' ').trim()
+  const readable = typeof entry.replacement === 'string' ? simplifyTemplate(compact) : ''
+  if (desc) {
+    if (readable && readable !== desc && !desc.includes(readable) && readable.length <= 36) {
+      return `${desc} · ${readable}`
+    }
+    return desc
+  }
+  if (typeof entry.replacement !== 'string') return zh ? '动态片段' : 'Dynamic snippet'
+  return (readable || compact).slice(0, 90) || (zh ? '空替换' : 'Empty replacement')
 }
 
 export function registerCompletions(sdk: VsidianAddonPageSdk, bridge: Bridge) {
@@ -122,7 +150,8 @@ export function registerCompletions(sdk: VsidianAddonPageSdk, bridge: Bridge) {
           const label = entry.kind === 'command' ? '\\' + entry.name : entry.name
           const template = (table || region.mode === 'inline') && entry.inlineTemplate || entry.template
           const simple = template === label + '$0'
-          return { template: simple ? label : template, shortcuts, item: { id: entry.id, label, icon: entry.icon,
+          return { template: simple ? label : template, shortcuts, item: { id: entry.id, label,
+            icon: entry.icon?.trim() ? entry.icon : (!browser ? fallbackCatalogIcon(entry) : undefined),
             subtitle: entry.description[zh ? 'zh' : 'en'], preview: entry.example, insertText: simple ? label : template,
             badge: shortcuts.length ? shortcuts[0] + (shortcuts.length > 1 ? ' +' + (shortcuts.length - 1) : '') : undefined },
             expand: () => entry.kind === 'environment'
@@ -135,17 +164,21 @@ export function registerCompletions(sdk: VsidianAddonPageSdk, bridge: Bridge) {
           const reason = entry.availability !== 'insertable' ? reasons[entry.availability]
             : table && expansion?.insert.includes('\n') ? t('Multiline snippet','多行片段不适用于表格') : undefined
           return { template, shortcuts: [], item: { id: entry.id, label: entry.name.trim() || t('Empty trigger','空触发词'),
-            subtitle: entry.description?.trim() || template.replace(/\s+/g, ' ').trim().slice(0, 90) || t('Empty replacement','空替换'),
+            icon: deriveSnippetIcon(entry),
+            subtitle: snippetSubtitle(entry, template, zh),
             disabled: !!reason, disabledReason: reason, insertText: expansion?.insert.replaceAll('\r','') ?? '',
             badge: entry.origin === 'builtin' ? t('Built-in','内置') : entry.origin === 'linked' ? t('Linked','关联') : t('Custom','自定义'),
             preview: expansion ? fillPreview(expansion) : fillPreview(expandTemplate(template, 0)) },
             expand: () => ({ result: { ...expansion!, from: region.from + expansion!.from }, to }) }
         }
         if (request.filter === 'snippets') {
-          const visible = index.items.sort((a, b) => Number(!!b.expansion) - Number(!!a.expansion)
-            || Number(a.trigger instanceof RegExp) - Number(b.trigger instanceof RegExp)
-            || a.name.length - b.name.length)
-          for (const entry of rank(visible, query)) choices.set(entry.id, snippetChoice(entry))
+          const emptyQuery = !query.replace(/^\\/, '').trim()
+          const list = emptyQuery
+            ? [...index.items].sort(compareEmptyQuerySnippets)
+            : rank([...index.items].sort((a, b) => Number(!!b.expansion) - Number(!!a.expansion)
+              || Number(a.trigger instanceof RegExp) - Number(b.trigger instanceof RegExp)
+              || a.name.length - b.name.length), query)
+          for (const entry of list) choices.set(entry.id, snippetChoice(entry))
         } else {
           const source = browser ? browserItems(request.filter) : [...commands]
           const list = env ? environmentItems(ctx) : rank(source.sort((a,b)=>priority(a)-priority(b)), query)
@@ -189,7 +222,7 @@ export function registerCompletions(sdk: VsidianAddonPageSdk, bridge: Bridge) {
         }, { once: true })
         if (!prefs.snippetsEnabled && request.filter === 'snippets') {
           const label = t('Snippets are disabled','片段功能已关闭')
-          return [{ id:'off', label, disabled:true, disabledReason:t('Enable snippets in settings','请在设置中启用片段'), insertText:'' }]
+          return [{ id:'off', label, icon:'⊘', disabled:true, disabledReason:t('Enable snippets in settings','请在设置中启用片段'), insertText:'' }]
         }
         return [...choices.values()].map(choice => choice.item)
       },
