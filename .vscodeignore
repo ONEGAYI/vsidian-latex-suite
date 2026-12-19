@@ -11,6 +11,8 @@ tools/**
 scripts/**
 test/**
 out/**
+media/**
+!media/icon-256.png
 node_modules/**
 package-lock.json
 *.vsix
