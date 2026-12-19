@@ -2,6 +2,10 @@
 
 ## [Unreleased] - 开发中
 
+### 改进
+
+- 在 VS Code 扩展列表中使用求和符号图标，方便辨认 LaTeX Suite。
+
 ## [0.1.0] - 2026-11-23
 
 Vsidian Latex Suite 首次发布，将 Obsidian Latex Suite 1.13.1 的 LaTeX 片段和公式编辑辅助移植到 Vsidian Live 编辑器（[#1](https://github.com/ONEGAYI/vsidian-latex-suite/pull/1)）。
