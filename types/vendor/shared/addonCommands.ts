@@ -1,4 +1,4 @@
-// vendored from ONEGAYI/vsidian@29880ba926a2f3b3e65319f67bd8ff5c16434630 — src/shared/addonCommands.ts
+// vendored from ONEGAYI/vsidian@f588c4f9af089d8c4bbc92a27720903dc4c4cdb9 — src/shared/addonCommands.ts
 // 类型快照：由 scripts/vendorSdkTypes.mjs 自动生成——仅保留类型声明与被
 // 类型引用的常量，值级导出（校验函数、运行时数据）已剥离。不要手改；
 // re-vendor：npm run vendor:sdk（升级锚定提交改脚本 DEFAULT_COMMIT 后重跑）。
@@ -11,6 +11,7 @@ export type AddonLocalIdProblem = 'empty' | 'dot' | 'too-long' | 'invalid-chars'
 
 /** 默认绑定拒绝码（tab-forbidden = #125 Tab 固定链；too-many = #450 条数超限） */
 export type AddonDefaultBindingsProblem = 'not-string' | 'invalid-chord' | 'tab-forbidden' | 'too-many'
+  | 'escape-forbidden' | 'history-forbidden'
 
 /** 菜单项形状拒绝码 */
 export type AddonMenuItemProblem =

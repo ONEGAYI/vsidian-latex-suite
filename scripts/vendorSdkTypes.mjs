@@ -27,7 +27,7 @@ import { fileURLToPath } from 'node:url'
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 
 /** 当前快照锚定的 vsidian 提交（re-vendor 升级时随变更修改此常量并重跑） */
-const DEFAULT_COMMIT = '29880ba926a2f3b3e65319f67bd8ff5c16434630'
+const DEFAULT_COMMIT = 'f588c4f9af089d8c4bbc92a27720903dc4c4cdb9'
 
 /**
  * vendor 入口：公开 API 面文件，保留完整导出类型面。
@@ -36,6 +36,8 @@ const DEFAULT_COMMIT = '29880ba926a2f3b3e65319f67bd8ff5c16434630'
  */
 const VENDOR_ENTRIES = [
   'src/shared/addonPage.ts',
+  'src/shared/addonSuggestions.ts',
+  'src/shared/addonSuggestionLayout.ts',
   'src/shared/addonEditApi.ts',
   'src/shared/addonBehaviors.ts',
   'src/shared/addonSettings.ts',

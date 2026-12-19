@@ -38,6 +38,7 @@ exports.run = async () => {
     await waitFor('caret: ' + name, async () => (await state())?.selectionHead === head)
     return { doc, state, post, watches: await watchCount() }
   }
+  await require('./host-completion.cjs')({ open, waitFor, command })
   const square = await open('square.md', '$xs$', 3)
   await square.post({ kind: 'table.test.key', key: 'r' })
   await waitFor('automatic square expansion', () => square.doc.getText() === '$x^{2}$')

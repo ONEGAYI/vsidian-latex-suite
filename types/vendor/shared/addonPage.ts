@@ -1,4 +1,4 @@
-// vendored from ONEGAYI/vsidian@29880ba926a2f3b3e65319f67bd8ff5c16434630 — src/shared/addonPage.ts
+// vendored from ONEGAYI/vsidian@f588c4f9af089d8c4bbc92a27720903dc4c4cdb9 — src/shared/addonPage.ts
 // 类型快照：由 scripts/vendorSdkTypes.mjs 自动生成——仅保留类型声明与被
 // 类型引用的常量，值级导出（校验函数、运行时数据）已剥离。不要手改；
 // re-vendor：npm run vendor:sdk（升级锚定提交改脚本 DEFAULT_COMMIT 后重跑）。
@@ -10,9 +10,12 @@ import type { AddonSyntaxFacet } from './addonSyntaxApi'
 import type { AddonSdkRefViewsFacet } from './addonRefViews'
 import type { AddonRenderersFacet } from './addonRenderers'
 import type { AddonThemeEnvironmentFacet } from './addonThemes'
-import type { AddonSettingsContextFacet } from './addonSettingsContextApi'
+import type { AddonSettingsContextFacet, AddonSettingsNavigationFacet } from './addonSettingsContextApi'
+import type { AddonSettingsControlsFacet } from './addonSettingsUi'
 import type { AddonViewHandle, AddonViewsFacet, AddonViewIdentityFacet } from './addonEditApi'
 import type { AddonBehaviorsFacet, AddonBehaviorStateFacet } from './addonBehaviors'
+import type { AddonSuggestionCommandContext, AddonSuggestionPreviewFacet, AddonSuggestionsFacet } from './addonSuggestions'
+import type { AddonSuggestionCellFacet, AddonSuggestionLayoutFacet, AddonSuggestionRenderFacet } from './addonSuggestionLayout'
 import type { AddonCommandDefinition, AddonCommandRegisterResult, AddonMenuItemDefinition } from './addonCommands'
 import type { AddonUiButtonDefinition, AddonUiPanelDefinition } from './addonUi'
 
@@ -30,7 +33,7 @@ export interface AddonCm6LanguageRuntime {
   readonly syntaxTreeAvailable: (typeof import('@codemirror/language'))['syntaxTreeAvailable']
 }
 
-/** 页面提供的共享 CM6 运行时（experimental.cm6 的内容）。值为本页 bundle
+/** 页面提供的共享 CM6 运行时（sdk.cm6）。值为本页 bundle
  *  内的模块命名空间对象——装载器由页面产物自身构造，因此与生产控制器
  *  共享同一份实例（构造器身份一致的机制来源）。language 是语法树读取
  *  函数子集（#406），非整模块命名空间。 */
@@ -48,7 +51,8 @@ export interface AddonCm6Runtime {
  *  嵌入内部 Live → 该实例，否则主正文；无活动视图 null）——组件无需
  *  自建焦点探针防御链。 */
 export interface AddonSdkCommandsFacet {
-  register(def: AddonCommandDefinition, handler: (target: AddonViewHandle | null) => void): AddonCommandRegisterResult & { dispose(): void }
+  register(def: AddonCommandDefinition, handler: (target: AddonViewHandle | null,
+    accepted?: AddonSuggestionCommandContext) => void): AddonCommandRegisterResult & { dispose(): void }
 }
 
 /** T11（#360）SDK 界面面（仅编辑器页）：往**平台预定义挂载点**新增自己
@@ -126,22 +130,39 @@ export interface VsidianAddonPageSdk {
   /** #582 编辑器页与设置页均提供；可选声明兼容旧宿主与既有 SDK 消费方。
    *  随平台语言即时通知，不重载组件工厂或丢失页面状态。 */
   readonly locale?: AddonLocaleFacet
-  /** 实验入口（仅编辑器页提供；设置页为 undefined）：cm6 = CM6 共享
-   *  运行时；headingFold = 标题折叠查询与命令（#410）；viewIdentity =
-   *  视图身份反查（#426）；syntax = 行类型与行内标记查询（#433）；
-   *  hostSettings = 宿主设置白名单读取（#457）。使用前须在清单
-   *  experimental 声明对应入口的兼容范围 */
+  /** 前五项是 API 1.11.0 转正前的兼容路径，与顶层属性共享实例。
+   *  使用旧路径或联想实验入口仍须在清单 experimental 声明对应范围。 */
   readonly experimental: {
     readonly cm6?: AddonCm6Runtime
     readonly headingFold?: AddonHeadingFoldFacet
     readonly viewIdentity?: AddonViewIdentityFacet
     readonly syntax?: AddonSyntaxFacet
     readonly hostSettings?: AddonHostSettingsFacet
+    /** #876 仅为已声明该入口的组件提供正文临时预览。 */
+    readonly suggestionPreview?: AddonSuggestionPreviewFacet
+    /** #877 仅为已声明兼容范围的组件提供；未声明仍可使用稳定列表和常用控件。 */
+    readonly suggestionLayout?: AddonSuggestionLayoutFacet
+    /** #879 仅在组件清单显式声明兼容范围时提供的联想自绘入口。 */
+    readonly suggestionRender?: AddonSuggestionRenderFacet
+    /** 原生列表与网格的单项内容自绘，独立声明版本。 */
+    readonly suggestionCell?: AddonSuggestionCellFacet
   }
+  /** 仅编辑器页：复用本页 CM6 的 state、view 和 language 读树子集。 */
+  readonly cm6?: AddonCm6Runtime
+  /** 仅编辑器页：按 Live 实例查询与操作标题折叠。 */
+  readonly headingFold?: AddonHeadingFoldFacet
+  /** 仅编辑器页：从 CM6 EditorView 反查视图实例 ID。 */
+  readonly viewIdentity?: AddonViewIdentityFacet
+  /** 仅编辑器页：查询 Live 实例的行类型和行内标记。 */
+  readonly syntax?: AddonSyntaxFacet
+  /** 仅编辑器页：读取白名单内宿主设置的当前值。 */
+  readonly hostSettings?: AddonHostSettingsFacet
   /** T06（#355）统一视图面（仅编辑器页；设置页为 undefined）：主正文、
    *  嵌入内部 Live 与悬停引用的句柄列表、快照读取、文本提交（默认原子
    *  或显式 joinPrevious）与选区/定位——来源身份由 SDK 注入 */
   readonly views?: AddonViewsFacet
+  /** 仅编辑器页：根据输入结果显示候选，明确确认后由平台提交原子编辑。 */
+  readonly suggestions?: AddonSuggestionsFacet
   /** T07（#356）输入行为面（仅编辑器页；设置页为 undefined）：注册可
    *  组合输入行为（按有效序依次修饰同次操作，后续行为读取前序结果，
    *  每次修饰按自己的原子声明提交）与只读输入观察——注册与观察分开，
@@ -160,6 +181,10 @@ export interface VsidianAddonPageSdk {
    *  取得这些信息而不读取平台私有 DOM。onLocateTarget 订阅即回放当前
    *  挂起目标（页面装载晚于定位到达的补投；null 表示清除） */
   readonly settingsContext?: AddonSettingsContextFacet
+  /** #799 仅自绘设置页：可单独使用，也可继续全部自绘。 */
+  readonly settingsControls?: AddonSettingsControlsFacet
+  /** #792 仅编辑器页：定位本组件设置，可在目标页提供一次轻提示。 */
+  readonly settingsNavigation?: AddonSettingsNavigationFacet
   /** T10（#359）命令面（仅编辑器页；设置页为 undefined） */
   readonly commands?: AddonSdkCommandsFacet
   /** T10（#359）菜单面（仅编辑器页；设置页为 undefined） */
@@ -215,6 +240,8 @@ export interface AddonLoadManifest {
   addonId: string
   generation: number
   page: AddonPageKind
+  /** 本代次经宿主兼容检查的已声明实验入口；缺省不启用新增实验。 */
+  experimental?: readonly string[]
   /** 入口脚本的本页地址（须在 localResourceRoots 许可面内，否则资源服务拒绝） */
   scriptUri: string
   /** 随装载注入的样式表地址（逐条独立装载，互不牵连） */

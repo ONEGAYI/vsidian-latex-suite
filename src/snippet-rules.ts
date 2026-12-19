@@ -24,6 +24,7 @@ export type SnippetData = SnippetFields & {
 export type SnippetPatch = {
   id: string
   enabled: boolean
+  deleted?: boolean
   rule?: SnippetData
 }
 

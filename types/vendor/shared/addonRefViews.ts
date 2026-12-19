@@ -1,4 +1,4 @@
-// vendored from ONEGAYI/vsidian@29880ba926a2f3b3e65319f67bd8ff5c16434630 — src/shared/addonRefViews.ts
+// vendored from ONEGAYI/vsidian@f588c4f9af089d8c4bbc92a27720903dc4c4cdb9 — src/shared/addonRefViews.ts
 // 类型快照：由 scripts/vendorSdkTypes.mjs 自动生成——仅保留类型声明与被
 // 类型引用的常量，值级导出（校验函数、运行时数据）已剥离。不要手改；
 // re-vendor：npm run vendor:sdk（升级锚定提交改脚本 DEFAULT_COMMIT 后重跑）。
@@ -18,6 +18,8 @@ export interface AddonSdkRefViewsFacet {
    *  （子根留在场显示错误分态，随容器/组件生命周期整组释放）。多处同
    *  目标各挂各的（实例/滚动/属性状态独立，读取数据共享缓存） */
   mountEmbed(request: AddonRefEmbedRequest): Promise<AddonRefEmbedOutcome>
+  /** 为匹配的全文 Markdown 嵌入登记只读替代预览。旧宿主不提供本方法。 */
+  registerMarkdownPreview?(provider: AddonMarkdownPreviewProvider): { dispose(): void }
 }
 
 /** 只读引用浮窗请求（公共载荷：来源实例 + 目标 + 触发位置；组件身份与
@@ -60,6 +62,13 @@ export interface AddonRefEmbedRequest {
 export type AddonRefEmbedOutcome =
   | { ok: true; handle: AddonRefEmbedHandle }
   | { ok: false; reason: AddonRefEmbedRejection }
+
+/** 文件类型自行识别；只接管全文预览，不改变源文或原文件的默认编辑器。 */
+export interface AddonMarkdownPreviewProvider {
+  matches(target: AddonMarkdownPreviewTarget): boolean
+  mount(container: HTMLElement, target: AddonMarkdownPreviewTarget, signal: AbortSignal): void | Promise<void>
+  open(target: AddonMarkdownPreviewTarget): void | Promise<void>
+}
 
 /** 只读引用目标：根内路径 + 可选锚点 */
 export interface AddonRefTargetSpec {
@@ -116,6 +125,13 @@ export interface AddonRefEmbedHandle {
   release(): boolean
   /** 本次挂载是否仍在场（已释放/子根脱树后为 false） */
   isActive(): boolean
+}
+
+/** 已由内核解析和读取的全文 Markdown 嵌入目标。 */
+export interface AddonMarkdownPreviewTarget {
+  readonly fsPath: string
+  readonly relPath: string
+  readonly text: string
 }
 
 /** 结构化锚点（互斥四形态；缺省 = 无锚点全文/全文窗口） */

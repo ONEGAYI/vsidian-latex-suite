@@ -1,4 +1,4 @@
-// vendored from ONEGAYI/vsidian@29880ba926a2f3b3e65319f67bd8ff5c16434630 — src/shared/addonEditApi.ts
+// vendored from ONEGAYI/vsidian@f588c4f9af089d8c4bbc92a27720903dc4c4cdb9 — src/shared/addonEditApi.ts
 // 类型快照：由 scripts/vendorSdkTypes.mjs 自动生成——仅保留类型声明与被
 // 类型引用的常量，值级导出（校验函数、运行时数据）已剥离。不要手改；
 // re-vendor：npm run vendor:sdk（升级锚定提交改脚本 DEFAULT_COMMIT 后重跑）。
@@ -132,7 +132,7 @@ export interface AddonViewsFacet {
   openDocument(request: AddonDocNavRequest): Promise<AddonDocNavResult>
 }
 
-/** #426 视图身份反查面（experimental.viewIdentity 的内容）：CM6
+/** #426 视图身份反查面（sdk.viewIdentity 的内容）：CM6
  *  EditorView → 平台实例 ID。keymap/扩展回调拿到的是 view，按 ID 寻址
  *  的 API（headingFold 等）经此换算——不再依赖「扩展槽仅挂主正文」的
  *  装配范围推定。方法为闭包实现（无 this 依赖，解构裸传安全） */

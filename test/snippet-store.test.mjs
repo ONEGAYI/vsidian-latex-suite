@@ -225,7 +225,7 @@ test('a stalled linked read times out without writing or blocking another window
   assert.equal((await second.settings()).preferences.autoFraction, false)
 })
 
-test('a batch updates Live and disk once, and only custom rules can be deleted', async t => {
+test('a batch updates Live and disk once, and builtin deletion writes a reversible tombstone', async t => {
   const dir = await profile(t)
   const store = createSnippetStore(dir, defaults)
   t.after(store.releaseWatchers)
@@ -243,12 +243,13 @@ test('a batch updates Live and disk once, and only custom rules can be deleted',
   assert.equal(expand('$xsr', '$', 'inline', 'auto'), null)
   assert.equal(expand('$@onebatch', '$', 'inline', 'auto'), null)
 
-  const refused = await store.manage({ action: 'delete', ids: [one.id, square.id] })
-  assert.equal(refused.ok, false)
-  assert.equal((await store.settings()).rows.find(row => row.id === one.id).enabled, false)
-
-  const enabled = await store.manage({ action: 'enable', ids: [one.id, square.id] })
-  assert.ok(enabled.ok)
+  const deleted = await store.manage({ action: 'delete', ids: [one.id, square.id] })
+  assert.ok(deleted.ok)
+  assert.equal(deleted.state.rows.some(row => row.id === one.id || row.id === square.id), false)
+  const after = await createSnippetStore(dir, defaults).watch(-1)
+  assert.deepEqual(after.patches.find(p => p.id === square.id), { id:square.id, deleted:true, enabled:false })
+  assert.equal(createSnippetExpander(after.patches)('$xsr', '$', 'inline', 'auto'), null)
+  assert.ok((await store.manage({action:'restore', ids:[square.id]})).ok)
   const removed = await store.manage({ action: 'delete', ids: [one.id, two.id] })
   assert.ok(removed.ok)
   assert.equal(removed.state.rows.some(row => row.id === one.id || row.id === two.id), false)
@@ -256,4 +257,99 @@ test('a batch updates Live and disk once, and only custom rules can be deleted',
   const state = await restored.watch(-1)
   assert.equal(createSnippetExpander(state.patches)('$xsr', '$', 'inline', 'auto')?.insert, '^{2}')
   assert.equal(createSnippetExpander(state.patches)('$@onebatch', '$', 'inline', 'auto'), null)
+})
+
+const base = state => ({baseRevision:state.revision, baseToken:state.storeVersion})
+test('lazy v1 upgrade and future format fail closed', async t => {
+  const dir = await profile(t)
+  const file = join(dir, 'snippets.json')
+  const old = {version:1, entries:[{id:'user:old', enabled:false, source:'{trigger:"a",replacement:"b",options:"m"}'}]}
+  await writeFile(file, JSON.stringify(old))
+  const store = createSnippetStore(dir, defaults)
+  assert.equal((await store.settings()).storeVersion, 0)
+  assert.deepEqual(JSON.parse(await readFile(file)), old)
+  await store.savePreferences({autoFraction:false})
+  const saved = JSON.parse(await readFile(file))
+  assert.equal(saved.version, 2)
+  assert.equal(saved.storeVersion, 1)
+  assert.deepEqual(saved.entries, old.entries)
+  await writeFile(file, '{"version":3}')
+  assert.equal((await store.savePreferences({autoFraction:true})).issue.code, 'storage')
+  assert.equal(await readFile(file,'utf8'), '{"version":3}')
+})
+
+test('validate is read-only; whole saves preserve tombstones, assign UUIDs, reject stale writes and renew watches', { timeout:3000 }, async t => {
+  const dir = await profile(t)
+  const a = createSnippetStore(dir, defaults)
+  const b = createSnippetStore(dir, defaults)
+  const old = await b.settings()
+  const id = old.rows[0].id
+  const state = (await a.manage({action:'delete', ids:[id]})).state
+  const live = await b.watch(old.revision)
+  assert.equal(live.patches[0].deleted, true)
+  const source = state.source.replace(/\]\s*$/, '{trigger:"z",replacement:"b",options:"m"}]')
+  const valid = await a.validateDocument({source})
+  assert.equal(valid.diff.added, 1)
+  assert.equal((await a.settings()).storeVersion, state.storeVersion)
+  const saved = await a.saveDocument({source, ...base(state)})
+  assert.equal(saved.diff.added, 1)
+  assert.match(saved.state.rows.at(-1).id, /^user:[a-f0-9-]{36}$/)
+  assert.deepEqual(JSON.parse(await readFile(join(dir,'snippets.json'))).entries[0], {id,deleted:true})
+  for (const stale of [base(state), {...base(saved.state),baseToken:0}, {...base(saved.state),baseRevision:0}]) {
+    assert.equal((await b.saveDocument({source:'[]',...stale})).issue.code,'conflict')
+    assert.equal((await b.restore({scope:'factory',...stale})).issue.code,'conflict')
+  }
+  assert.equal((await b.settings()).source, saved.state.source)
+})
+
+test('restore scopes isolate linked files, local entries and preferences', async t => {
+  const store = createSnippetStore(await profile(t), defaults)
+  await store.savePreferences({autoFraction:false})
+  await store.save({id:null, source:'{trigger:"bb",replacement:"b",options:"m"}', enabled:true})
+  await store.setFile('rules', async () => ({uri:'file:///external',source:'[{trigger:"external_only",replacement:"x",options:"m"}]'}))
+  const state = await store.settings()
+  assert.ok(!state.source.includes('external_only'))
+  const ids = state.rows.slice(0,2).map(row => row.id)
+  await store.manage({action:'disable',ids})
+  await store.manage({action:'delete',ids:[ids[0]]})
+  const restored = (await store.restore({scope:'builtins',...base(await store.settings())})).state
+  assert.equal(restored.source,state.source)
+  assert.deepEqual(restored.linked,state.linked)
+  assert.equal(restored.preferences.autoFraction,false)
+  const reset = (await store.restore({scope:'factory',...base(restored)})).state
+  assert.deepEqual(reset.linked,{})
+  assert.equal(reset.preferences.autoFraction,true)
+  assert.equal(reset.rows.length,defaults.length)
+})
+
+test('whole save computes changes and persists them atomically; batch restore revives originals only', async t => {
+  const dir = await profile(t)
+  const store = createSnippetStore(dir, defaults)
+  const {serializeSnippetDocument} = await import('../src/snippet-document.ts')
+  const {state} = await store.save({id:null,source:'{trigger:"aa",replacement:"b",options:"m"}',enabled:true})
+  const rows = state.rows.slice(1,-1)
+  rows[0] = {...rows[0], enabled:false}
+  rows[1] = {...rows[1], source:'{trigger:"ab",replacement:"new",options:"m"}'}
+  const source = serializeSnippetDocument({rows})
+  const bad = await store.saveDocument({...base(state),source:source.replace('"new"','eval("x")')})
+  assert.equal(bad.ok,false)
+  const changed = await store.saveDocument({...base(state),source})
+  assert.deepEqual(changed.diff,{added:0,modified:1,disabled:1,removedBuiltins:1,deletedCustom:1})
+  const reopened = createSnippetStore(dir, defaults)
+  const loaded = await reopened.settings()
+  assert.equal(loaded.removed.length,1)
+  assert.equal(loaded.rows[0].enabled,false)
+  assert.equal(loaded.rows[1].trigger,'ab')
+  const ids = state.rows.slice(0,3).map(r=>r.id)
+  const restored = await reopened.manage({action:'restore',ids})
+  assert.equal(restored.state.removed.length,0)
+  assert.deepEqual(restored.state.rows,state.rows.slice(0,-1))
+})
+
+test('global expansion switch cannot bypass regex validation', async t => {
+  const store = createSnippetStore(await profile(t),defaults)
+  await store.savePreferences({variables:'{NAME:"ok"}'})
+  await store.save({id:null,enabled:true,source:'{trigger:"(${NAME})",replacement:"ok",options:"rm"}'})
+  const saved = await store.savePreferences({snippetsEnabled:false,variables:'{NAME:"("}'})
+  assert.equal(saved.ok,false)
 })

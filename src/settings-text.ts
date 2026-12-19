@@ -1,13 +1,29 @@
+import type { DocumentDiff } from './snippet-document.ts'
 import type { SnippetIssue } from './snippet-source.ts'
 
 const en = {
   title: 'Snippets',
   scope: 'Snippets are shared across workspaces in this VS Code profile.',
-  add: 'New snippet',
+  add: '+ New snippet',
+  items: 'Items', code: 'Source', restoreAll: 'Restore presets…', all: 'All', modified: 'Modified',
+  removed: 'Removed presets', removePreset: 'Remove preset', restorePreset: 'Restore preset',
+  restoreSelected: 'Restore selected', discard: 'Discard unsaved edits', saveAll: 'Save all changes',
+  removedHint: 'This is the original preset. Restore it to edit or use it again.',
+  linked: 'Read-only linked rules · Edit them in the external file. Local source excludes these rules.',
+  document: 'Full snippet source', saveSource: 'Save source', resetSource: 'Revert unsaved changes',
+  sourceHint: 'Paste community rules like { trigger, replacement, options } into the array. Saving assigns each new rule a user:<uuid> ID.',
+  checking: 'Checking…', valid: 'Valid', invalid: 'Invalid source', invalidTitle: 'Source needs attention',
+  keepEditing: 'Continue editing', discardSource: 'Discard source edits',
+  confirmSource: 'Save these source changes?', restoreTitle: 'Restore presets', confirmRestore: 'Restore presets',
+  presetsOnly: 'Restore all built-in presets only', factory: 'Factory reset',
+  retain: 'Keep custom snippets, linked files and other settings.',
+  factoryHint: 'Restore all presets, unlink files without deleting them, and reset Latex Suite preferences. Vsidian keyboard shortcuts stay unchanged.',
+  discardWarning: 'Unsaved changes will be discarded.', conflict: 'Another window changed these settings. Your draft is intact. Copy it before reopening this page to merge changes.',
+  mixed: 'Remove selected snippets?', presetTitle: 'Remove presets?',
   search: 'Find a trigger or description',
   list: 'Snippet rules',
   empty: 'No matching snippets.',
-  builtin: 'Default',
+  builtin: 'Built-in',
   custom: 'Custom',
   newTitle: 'New snippet',
   disabled: 'Disabled',
@@ -21,12 +37,12 @@ const en = {
   batchActions: 'Batch actions',
   batchEnable: 'Enable',
   batchDisable: 'Disable',
-  deleteSelected: 'Delete custom',
+  deleteSelected: 'Delete selected',
   deleteOne: 'Delete snippet',
   deleteTitle: 'Delete custom snippets?',
   deleteConfirm: 'Delete',
   cancel: 'Cancel',
-  restore: 'Load default',
+  restore: 'Restore this preset',
   pending: 'Unsaved changes',
   saving: 'Saving…',
   saved: 'Saved. Open editors in this window update automatically.',
@@ -39,11 +55,25 @@ const en = {
 const zh: Record<keyof typeof en, string> = {
   title: '公式片段',
   scope: '片段是用户级数据，在此 VS Code 配置的各工作区共享。',
-  add: '新建片段',
+  add: '+ 新建片段',
+  items: '条目', code: '源码', restoreAll: '恢复预设…', all: '全部', modified: '已修改',
+  removed: '已移除预设', removePreset: '移除预设', restorePreset: '复原预设',
+  restoreSelected: '批量复原', discard: '放弃未保存修改', saveAll: '保存全部修改',
+  removedHint: '这是原厂源码。复原后即可编辑和使用。', linked: '关联片段只读 · 请在外部文件中编辑，不计入本地源码。',
+  document: '完整片段源码', saveSource: '保存源码', resetSource: '复原未保存修改',
+  sourceHint: '可在数组中直接粘贴社区裸规则 { trigger, replacement, options }，保存时自动添加为自定义片段并分配 user:<uuid>。',
+  checking: '正在校验…', valid: '校验通过', invalid: '源码有误', invalidTitle: '源码未通过校验',
+  keepEditing: '继续编辑', discardSource: '放弃本次源码修改',
+  confirmSource: '保存这些源码修改？', restoreTitle: '恢复预设', confirmRestore: '恢复预设',
+  presetsOnly: '仅恢复全部内置预设', factory: '恢复出厂状态',
+  retain: '保留本地自定义片段、关联文件和其他设置。',
+  factoryHint: '恢复全部内置预设，解除文件关联（不删除外部文件），重置 Latex Suite 功能偏好。Vsidian 统一快捷键不变。',
+  discardWarning: '未保存的修改将被丢弃。', conflict: '其他窗口已更改设置，当前草稿已保留。请先复制草稿，重新打开设置页后再合并修改。',
+  mixed: '删除所选片段？', presetTitle: '移除预设？',
   search: '搜索触发词或说明',
   list: '片段列表',
   empty: '没有匹配的片段。',
-  builtin: '默认',
+  builtin: '内置预设',
   custom: '自定义',
   newTitle: '新建片段',
   disabled: '已停用',
@@ -57,12 +87,12 @@ const zh: Record<keyof typeof en, string> = {
   batchActions: '批量操作',
   batchEnable: '启用',
   batchDisable: '停用',
-  deleteSelected: '删除自定义',
+  deleteSelected: '批量删除',
   deleteOne: '删除片段',
   deleteTitle: '删除自定义片段？',
   deleteConfirm: '删除',
   cancel: '取消',
-  restore: '载入默认值',
+  restore: '复原本条预设',
   pending: '有未保存的更改',
   saving: '正在保存…',
   saved: '已保存，此窗口中已打开的编辑器会自动更新。',
@@ -108,8 +138,19 @@ export function snippetSettingsText(language: string) {
     issue: chinese ? zhIssues : enIssues,
     selectRule: (trigger: string) => (chinese ? '勾选 ' : 'Select ') + trigger,
     selectionCount: (count: number) => chinese ? '已选 ' + count + ' 项' : count + ' selected',
-    deletePrompt: (count: number, names: string) => chinese
-      ? '将从此 VS Code 配置删除 ' + count + ' 个自定义片段：' + names + '。'
-      : 'Remove ' + count + ' custom ' + (count === 1 ? 'snippet' : 'snippets') + ' from this VS Code profile: ' + names + '.',
+    deletePrompt: (builtins: number, custom: number) => [
+      builtins && (chinese ? builtins + ' 条内置预设将移入「已移除预设」，可随时复原。'
+        : builtins + ' built-in presets will move to Removed presets. You can restore them at any time.'),
+      custom && (chinese ? custom + ' 条自定义片段将被永久删除。' : custom + ' custom snippets will be permanently deleted.'),
+    ].filter(Boolean).join(' '),
+    summary: (d: DocumentDiff) => (chinese
+      ? ['新增 ', '修改 ', '停用 ', '移除内置 ', '删除自定义 ']
+      : ['Added ', 'Modified ', 'Disabled ', 'Presets removed ', 'Custom deleted '])
+      .map((name, i) => name + [d.added,d.modified,d.disabled,d.removedBuiltins,d.deletedCustom][i]).join('  ·  '),
+    presetCount: (changed: number, disabled: number, removed: number) => chinese
+      ? '将复原 ' + changed + ' 条已修改、' + disabled + ' 条已停用、' + removed + ' 条已移除预设。'
+      : 'Restore presets: ' + changed + ' modified, ' + disabled + ' disabled, ' + removed + ' removed.',
+    factoryCount: (count: number) => chinese ? '将永久删除 ' + count + ' 条本地自定义片段。'
+      : 'Permanently delete ' + count + ' local custom snippets.',
   }
 }

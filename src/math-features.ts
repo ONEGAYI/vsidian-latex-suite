@@ -85,6 +85,30 @@ export function taboutOffset(tex: string, prefs: Preferences, cursor = 0): numbe
   return null
 }
 
+type Environment = { name: string; from: number }
+type EnvironmentPair = Environment & { close: number; to: number }
+
+function scan(tex: string) {
+  const stack: Environment[] = []
+  const pairs: EnvironmentPair[] = []
+  for (const token of tex.matchAll(/\\(begin|end)\s*\{([^{}]+)\}|\\(?:[A-Za-z]+|.)|%[^\r\n]*/g)) {
+    const to = token.index! + token[0].length
+    if (token[1] === 'begin') stack.push({ name: token[2], from: to })
+    else if (token[1] === 'end' && stack.at(-1)?.name === token[2]) {
+      pairs.push({ ...stack.pop()!, close: token.index!, to })
+    }
+  }
+  return { stack, pairs }
+}
+
+export function scanEnvironmentPairs(tex: string): EnvironmentPair[] {
+  return scan(tex).pairs
+}
+
+export function activeEnvironments(tex: string, offset: number): string[] {
+  return scan(tex.slice(0, offset)).stack.map(item => item.name)
+}
+
 export function matrixEdit(
   doc: Text, region: MathRegion, cursor: number, action: 'row' | 'cell' | 'exit', prefs: Preferences,
 ): { insert: string; cursor?: never } | { cursor: number; insert?: never } | null {
@@ -92,15 +116,10 @@ export function matrixEdit(
   const tex = doc.sliceString(region.from, region.to)
   const offset = cursor - region.from
   const allowed = csv(prefs.matrixEnvs)
-  const stack: { name: string; from: number }[] = []
   let active: { from: number; to: number } | null = null
-  for (const token of tex.matchAll(/\\(begin|end)\s*\{([^{}]+)\}|\\(?:[A-Za-z]+|.)/g)) {
-    if (token[1] === 'begin') stack.push({ name: token[2], from: token.index! + token[0].length })
-    else if (token[1] === 'end' && stack.at(-1)?.name === token[2]) {
-      const opening = stack.pop()!
-      if (allowed.includes(opening.name) && opening.from <= offset && offset <= token.index!
-        && (!active || opening.from > active.from)) active = { from: opening.from, to: token.index! + token[0].length }
-    }
+  for (const pair of scanEnvironmentPairs(tex)) {
+    if (allowed.includes(pair.name) && pair.from <= offset && offset <= pair.close
+      && (!active || pair.from > active.from)) active = pair
   }
   for (const { open, close } of bracketPairs(tex)) {
     if (open.symbol !== '{' || open.to > offset || close.from < offset || (active && active.from >= open.to)) continue

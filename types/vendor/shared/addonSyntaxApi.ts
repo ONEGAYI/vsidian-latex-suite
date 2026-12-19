@@ -1,9 +1,9 @@
-// vendored from ONEGAYI/vsidian@29880ba926a2f3b3e65319f67bd8ff5c16434630 — src/shared/addonSyntaxApi.ts
+// vendored from ONEGAYI/vsidian@f588c4f9af089d8c4bbc92a27720903dc4c4cdb9 — src/shared/addonSyntaxApi.ts
 // 类型快照：由 scripts/vendorSdkTypes.mjs 自动生成——仅保留类型声明与被
 // 类型引用的常量，值级导出（校验函数、运行时数据）已剥离。不要手改；
 // re-vendor：npm run vendor:sdk（升级锚定提交改脚本 DEFAULT_COMMIT 后重跑）。
 
-/** 查询面（experimental.syntax 的内容；仅编辑器页提供）。方法按 views
+/** 查询面（sdk.syntax 的内容；仅编辑器页提供）。方法按 views
  * 面的实例 ID 寻址（对齐 headingFold/viewIdentity 先例），pos 为全文
  * UTF-16 code unit 偏移（页面全程 LF） */
 export interface AddonSyntaxFacet {

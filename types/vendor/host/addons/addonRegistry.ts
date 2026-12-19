@@ -1,4 +1,4 @@
-// vendored from ONEGAYI/vsidian@29880ba926a2f3b3e65319f67bd8ff5c16434630 — src/host/addons/addonRegistry.ts
+// vendored from ONEGAYI/vsidian@f588c4f9af089d8c4bbc92a27720903dc4c4cdb9 — src/host/addons/addonRegistry.ts
 // 类型快照：由 scripts/vendorSdkTypes.mjs 自动生成——仅保留类型声明与被
 // 类型引用的常量，值级导出（校验函数、运行时数据）已剥离。不要手改；
 // re-vendor：npm run vendor:sdk（升级锚定提交改脚本 DEFAULT_COMMIT 后重跑）。
@@ -9,7 +9,11 @@ import type { AddonSettingsUpdateResult } from './addonSettingsService'
 import type { AddonSettingSource, AddonSettingValue } from '../../shared/addonSettings'
 import type { AddonStorageFacet } from '../../shared/addonStorage'
 import type { AddonPasteRulesRegisterResult } from '../../shared/addonPasteRules'
+import type { AddonCalloutsFacet } from '../../shared/addonCallouts'
 import type { AddonThemesRegistrationFacet } from '../../shared/addonThemes'
+import type { AddonExportConvertersContextApi } from '../../shared/addonExportApi'
+import type { AddonResourceManager, AddonResourceReader } from '../../shared/addonRuntimeResources'
+import type { AddonToolManager } from '../../shared/addonTools'
 
 /** 注册表宿主端口（vscode 层注入） */
 export interface AddonRegistryPorts {
@@ -73,6 +77,10 @@ export interface AddonSettingsContextApi {
 /** 轻量接入上下文（setup 生命周期：设置定义 + 自己的设置入口 + 设置通信。
  *  普通功能停用后保留；故障暂停时回收组件代码——迟到注册被拒） */
 export interface AddonSetupContext extends AddonRegistrationContext {
+  /** 本组件在当前执行机上的系统工具；登记和配置不代表执行授权。 */
+  readonly tools?: AddonToolManager
+  /** 组件运行资源管理；手动停用仍可离线安装和预下载。 */
+  readonly runtimeResources?: AddonResourceManager
   /** 设置能力面（T04 起含读写与事件；定义归组件隔离范围） */
   readonly settings: AddonSettingsContextApi
   /** #404 组件数据目录（globalStorage 语义的隔离可写目录 + 文件监听；
@@ -85,6 +93,10 @@ export interface AddonSetupContext extends AddonRegistrationContext {
 /** 运行上下文（enable 生命周期：编辑器页面入口 + 运行通道 + 粘贴规则 +
  *  清理回调。开启时装配；关闭或故障时释放所属注册） */
 export interface AddonEnableContext extends AddonRegistrationContext {
+  /** 声明 Callout 默认外观，不要求注册编辑器页面或联想。 */
+  readonly callouts?: AddonCalloutsFacet
+  /** 仅本次运行代次可用的受控资源读取。 */
+  readonly runtimeResources?: AddonResourceReader
   /** 编辑器页入口登记（自身安装目录内的相对路径；每组件一个编辑器入口，
    *  第二个登记拒绝） */
   readonly pages: {
@@ -100,6 +112,8 @@ export interface AddonEnableContext extends AddonRegistrationContext {
   /** #541 T01 粘贴转换规则登记（有效规则广播到已开与新开编辑器页面，
    *  在富文本粘贴的 HTML→Markdown 遍历中消费） */
   readonly paste: AddonPasteRulesContextApi
+  /** 通用 Markdown 导出的宿主转换提供者登记，随 enable 代次释放。 */
+  readonly exportConverters: AddonExportConvertersContextApi
   /** 登记清理回调（停用/故障/代次终结时执行；重复释放无害） */
   onDispose(callback: () => void): void
 }

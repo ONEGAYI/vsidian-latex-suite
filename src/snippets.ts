@@ -1,3 +1,5 @@
+import { macroPolicy } from './completion/macro-policy.ts'
+import { expandTemplate } from './completion/plan.ts'
 import { defaultId, defaultRules, snippetTrigger, type SnippetData, type SnippetPatch, type SnippetRule } from './snippet-rules.ts'
 
 import { defaultPreferences, type Preferences } from './preferences.ts'
@@ -14,34 +16,46 @@ const noSnippets = new Set([
   'tag', 'begin', 'end', 'mmlToken', 'unicode', 'textcolor', 'color', 'colorbox', 'fcolorbox',
 ])
 
-function compile(rule: SnippetRule | SnippetData, variables: Readonly<Record<string, string>>) {
+// Versioned upstream identities, not trigger text: overrides may change either trigger or body.
+const protectId = defaultId(194)
+const separateId = defaultId(195)
+
+function compile(id: string, rule: SnippetRule | SnippetData, variables: Readonly<Record<string, string>>) {
   const source = rule.trigger instanceof RegExp
     ? { pattern: rule.trigger.source, flags: rule.trigger.flags } : rule.trigger
   const trigger = snippetTrigger(source, rule.options, variables)
-  const replacement = typeof rule.replacement === 'object'
+  const original = typeof rule.replacement === 'object'
     ? defaultRules[rule.replacement.builtin].replacement : rule.replacement
+  const replacement = typeof original !== 'function' ? original
+    : id === protectId ? macroPolicy.protect : id === separateId ? macroPolicy.separate : original
+  const origin: 'linked' | 'custom' | 'builtin' = id.startsWith('user:linked:') ? 'linked' : id.startsWith('user:') ? 'custom' : 'builtin'
   const visual = rule.options.includes('v') || (typeof trigger === 'string' && trigger.length === 1
     && typeof replacement === 'string' && replacement.includes('${VISUAL}'))
-  return { ...rule, trigger, replacement, visual, length: typeof trigger === 'string' ? trigger.length : trigger.source.length }
+  return { ...rule, id, origin, trigger, replacement, visual, length: typeof trigger === 'string' ? trigger.length : trigger.source.length }
 }
 
-type CompiledSnippet = ReturnType<typeof compile>
+export type CompiledSnippet = ReturnType<typeof compile>
 type SnippetInput = [before: string, after: string, mode: 'text' | MathMode | 'codeMath',
   trigger: 'auto' | 'tab' | { key: string; selected: string }, groups?: readonly string[]]
 
-export function createSnippetExpander(patches: readonly SnippetPatch[] = [], prefs: Preferences = defaultPreferences,
+export function compileEffectiveSnippets(patches: readonly SnippetPatch[] = [], prefs: Preferences = defaultPreferences,
   variables: Readonly<Record<string, string>> = {}) {
   const changes = new Map(patches.map(entry => [entry.id, entry]))
   const snippets = defaultRules.flatMap((original, index) => {
     const patch = changes.get(defaultId(index))
-    return patch?.enabled === false ? [] : [compile(patch?.rule ?? original, variables)]
+    return patch?.deleted || patch?.enabled === false ? [] : [compile(defaultId(index), patch?.rule ?? original, variables)]
   })
   for (const patch of patches) {
-    if (patch.id.startsWith('user:') && patch.enabled && patch.rule) snippets.push(compile(patch.rule, variables))
+    if (patch.id.startsWith('user:') && !patch.deleted && patch.enabled && patch.rule) snippets.push(compile(patch.id, patch.rule, variables))
   }
-  snippets.sort((a, b) => (b.priority ?? 0) - (a.priority ?? 0) || b.length - a.length)
+  if (!prefs.snippetsEnabled) return []
+  return snippets.sort((a, b) => (b.priority ?? 0) - (a.priority ?? 0) || b.length - a.length)
+}
+
+export function createSnippetExpander(patches: readonly SnippetPatch[] = [], prefs: Preferences = defaultPreferences,
+  variables: Readonly<Record<string, string>> = {}) {
+  const snippets = compileEffectiveSnippets(patches, prefs, variables)
   return (...args: SnippetInput): Expansion | null => {
-    if (!prefs.snippetsEnabled) return null
     let result = matchSnippet(snippets, prefs, variables, ...args)
     if (!result) return null
     const [before, after, mode, trigger, groups] = args
@@ -89,21 +103,24 @@ export function activeGroups(tex: string): string[] {
   return stack.slice(stack.lastIndexOf('\\(') + 1)
 }
 
-function matchSnippet(
-  snippets: CompiledSnippet[],
+export function snippetApplies(rule: CompiledSnippet, mode: SnippetInput[2], groups: readonly string[]) {
+  if (groups.some(group => noSnippets.has(group)) || rule.excludedMacros?.some(name => groups.includes(name))) return false
+  const { options } = rule
+  return !/[tmnMT]/.test(options) || (mode === 'text' ? options.includes('t')
+    : groups.some(group => textMacros.has(group)) ? options.includes('T')
+    : options.includes('m') || (mode === 'codeMath' ? /[nM]/.test(options) : options.includes(mode === 'inline' ? 'n' : 'M')))
+}
+
+export function matchSnippet(
+  snippets: readonly CompiledSnippet[],
   prefs: Preferences,
   variables: Readonly<Record<string, string>>,
   ...[before, after, mode, trigger, groups = []]: SnippetInput
 ): Expansion | null {
   if (groups.some(group => noSnippets.has(group))) return null
-  const textInMath = groups.some(group => textMacros.has(group))
   for (const rule of snippets) {
     const { options } = rule
-    const applicable = mode === 'text' ? options.includes('t')
-      : textInMath ? options.includes('T')
-      : options.includes('m') || (mode === 'codeMath' ? /[nM]/.test(options) : options.includes(mode === 'inline' ? 'n' : 'M'))
-    if ((!applicable && /[tmnMT]/.test(options)) || rule.excludedMacros?.some(name => groups.includes(name))) continue
-
+    if (!snippetApplies(rule, mode, groups)) continue
     const visual = typeof trigger === 'object'
     if (visual !== rule.visual || (!visual && options.includes('A') !== (trigger === 'auto'))) continue
     let from: number
@@ -136,35 +153,12 @@ function matchSnippet(
       template = rule.replacement
     }
 
-    const byIndex = new Map<number, Stop[]>()
-    let insert = ''
-    let offset = 0
-    // Resolve captures and selection literally: their content must not become a tab stop.
-    for (const token of template.matchAll(/\[\[(\d+)\]\]|\$\{VISUAL\}|\$(\d)|\$\{(\d+):([^}]*)\}/g)) {
-      insert += template.slice(offset, token.index)
-      if (token[1] !== undefined) {
-        const group = Number(token[1]) + 1
-        insert += match && typeof rule.replacement === 'string' && group < match.length ? match[group] ?? '' : token[0]
-      } else if (token[0] === '${VISUAL}') {
-        insert += visual ? trigger.selected : token[0]
-      } else {
-        const index = Number(token[2] ?? token[3])
-        const start = insert.length
-        insert += token[4] ?? ''
-        const stop = { from: start, to: insert.length }
-        const group = byIndex.get(index)
-        if (group) group.push(stop)
-        else byIndex.set(index, [stop])
-      }
-      offset = token.index + token[0].length
-    }
-    insert += template.slice(offset)
-    if (mode === 'inline' && prefs.trimInline) insert = insert.trimEnd()
-    const stops = [...byIndex.entries()].sort(([a], [b]) => a - b).map(([, group]) => group.map(stop => ({
-      from: Math.min(stop.from, insert.length), to: Math.min(stop.to, insert.length),
-    })))
-    if (visual && stops.length === 0) stops.push([{ from: 0, to: insert.length }])
-    return { from, insert, stops }
+    const result = expandTemplate(template, from, {
+      captures: match && typeof rule.replacement === 'string' ? match.slice(1) : undefined,
+      selected: visual ? trigger.selected : undefined, trim: mode === 'inline' && prefs.trimInline,
+    })
+    if (visual && !result.stops.length) result.stops.push([{ from: 0, to: result.insert.length }])
+    return result
   }
   return null
 }
